@@ -1,3 +1,4 @@
+# rhino v3 (v2 review: plank fold bands, slab neck fold, floating axis-aligned brow/eyes - fixed by shells + side-plane features)
 # rhino v2 - custom (not in the pack). built on the pack bull/triceratops/elephant grammar.
 # v1 review: grey brick - head too small and melted into the body, tiny eyes, stick ears, plates invisible,
 # body long and flat. v2: big chunky head (~1/3 height, near body width), pack eyes, leaf ears,
@@ -18,13 +19,12 @@ p.prism_x([(-1.0,-1.5),(-1.05,1.45),(-0.75,1.9),(0.45,2.0),(0.95,1.45),(1.0,0.5)
 p.last = list(p.bm.faces)
 p.knife(p.last, [((0,0,-0.55),(0,0,1)), ((0,0,1.05),(0,0,1)), ((0,-0.55,0),(0,1,0))],
         lambda c: BELLY if c.y < -0.55 else (PLATE if (c.z < -0.55 or c.z > 1.05) else BODY))
-# raised armour fold bands where the plates meet the barrel (real geometry, not paint)
-for z in (-0.62, 1.0):
-    p.hull(sym([(1.16,-0.5,z-0.07),(1.16,-0.5,z+0.07),(1.06,1.2 if z<0 else 0.95,z-0.07),(1.06,1.2 if z<0 else 0.95,z+0.07),
-                (0.3,1.4 if z<0 else 1.07,z-0.07),(0.3,1.4 if z<0 else 1.07,z+0.07)]), PLATE)
+# armour: two chunky shells that overlap the barrel (pack "two-shell" body), slightly wider and taller,
+# so the plates read as separate masses in the silhouette, not as stuck-on strips
+p.prism_x([(-0.6,-1.55),(1.2,-1.42),(1.42,-0.95),(1.4,-0.5),(1.05,-0.42),(-0.6,-0.5)], -1.17, 1.17, PLATE)
+p.prism_x([(-0.6,1.05),(0.97,1.12),(1.04,1.5),(0.5,2.06),(-0.65,2.0)], -1.16, 1.16, PLATE)
 # neck: short and thick so the head hangs low and heavy
 p.hull(sym([(0.95,0.95,-1.55),(0.95,-0.75,-1.7),(0.85,0.75,-2.15),(0.85,-0.85,-2.2)]), BODY)
-p.hull(sym([(1.0,0.82,-1.84),(1.0,-0.82,-1.92),(0.98,0.76,-2.0),(0.98,-0.86,-2.06)]), PLATE)   # neck fold
 # head: big block, nearly body-wide, slopes down to a broad snout
 p.hull(sym([(0.92,1.0,-2.1),(0.95,-0.95,-2.15),(0.86,0.85,-2.95),(0.78,0.35,-3.75),(0.72,-1.05,-3.85),(0.6,-0.1,-4.25),(0.55,-1.0,-4.3)]), BODY)
 # hooked upper lip + lower jaw with a real gap between
@@ -35,16 +35,28 @@ p.box((-0.44,0.44), (-1.13,-1.05), (-4.2,-3.6), MOUTH)
 p.hull(sym([(0.34,-0.12,-3.62),(0.34,-0.12,-4.18),(0.2,0.7,-3.8),(0.2,0.7,-4.12)]), HORN)
 p.hull(sym([(0.2,0.7,-3.8),(0.2,0.7,-4.12),(0.03,1.55,-3.62),(0.03,1.48,-3.72)]), HORN)
 p.hull(sym([(0.26,0.5,-2.95),(0.26,0.45,-3.4),(0.05,1.05,-3.05),(0.05,1.02,-3.18)]), HORNB)
-# eyes: pack style - thin white frame, big pupil, on the head front-sides, under a heavy brow
-p.box((0.8,0.86), (0.2,0.68), (-3.25,-2.78), WHITE, mirror=True)
-p.box((0.83,0.9), (0.25,0.63), (-3.2,-2.86), PUPIL, mirror=True)
-p.box((0.78,0.92), (0.68,0.8), (-3.32,-2.72), PLATE, mirror=True)
-p.box((0.86,0.91), (0.5,0.6), (-3.2,-3.1), WHITE, mirror=True)          # catch-light
-# ears: leaf shaped, flared out and back, pink inner face
-p.hull([(0.5,0.95,-2.25),(0.78,0.95,-2.25),(0.5,0.95,-2.05),(0.78,0.95,-2.05),
-        (0.8,1.55,-2.0),(1.12,1.45,-2.0),(0.8,1.55,-1.9),(1.12,1.45,-1.9),(1.05,1.75,-1.92)], BODY, mirror=True)
-p.hull([(0.62,1.08,-2.27),(0.8,1.08,-2.27),(0.88,1.5,-2.03),(1.02,1.45,-2.03)], EARIN, mirror=True)
-# legs: short thick columns, knee ring, three toes + heel pad
+# eyes + brow: built ON the head's side plane (it narrows toward the snout), not axis-aligned boxes
+def side_x(z): return 0.86 + 0.1 * (z + 2.95)
+def on_side(y0, y1, z0, z1, out0, out1, col):
+    pts = []
+    for y in (y0, y1):
+        for z in (z0, z1):
+            for o in (out0, out1):
+                pts.append((side_x(z) + o, y, z))
+    p.hull(pts, col, mirror=True)
+# (measured by raycast: side plane ~0.88 at z -2.7 -> 0.84 at -3.3; head TOP drops from ~0.9 to ~0.66 over the same span,
+#  so everything must stay under that sloped top)
+on_side(0.1, 0.5, -3.2, -2.78, -0.03, 0.008, WHITE)       # eye frame, flush with the face
+on_side(0.15, 0.45, -3.15, -2.84, 0.0, 0.018, PUPIL)      # big pupil
+on_side(0.36, 0.43, -3.08, -2.99, 0.01, 0.026, WHITE)     # catch-light
+# brow: chunky ledge just above the eye, under the sloped head top, tucked into the face
+p.hull([(side_x(-2.74)-0.2, 0.72, -2.74), (side_x(-2.74)+0.012, 0.7, -2.74), (side_x(-2.74)-0.2, 0.52, -2.74), (side_x(-2.74)+0.012, 0.52, -2.74),
+        (side_x(-3.22)-0.2, 0.62, -3.22), (side_x(-3.22)+0.012, 0.6, -3.22), (side_x(-3.22)-0.2, 0.5, -3.22), (side_x(-3.22)+0.012, 0.5, -3.22)], PLATE, mirror=True)# ears: thick rounded leaves rooted IN the head top, flared out; pink inner face slightly recessed on the front
+p.hull([(0.48,0.88,-2.34),(0.8,0.88,-2.34),(0.48,0.88,-2.12),(0.8,0.88,-2.12),
+        (0.7,1.32,-2.36),(1.08,1.24,-2.36),(0.7,1.32,-2.12),(1.08,1.24,-2.12),
+        (0.84,1.62,-2.3),(1.06,1.56,-2.3),(0.84,1.62,-2.18),(1.06,1.56,-2.18)], BODY, mirror=True)
+p.hull([(0.62,1.0,-2.37),(0.84,1.0,-2.37),(0.76,1.3,-2.37),(1.0,1.25,-2.37),(0.88,1.52,-2.37),(1.0,1.5,-2.37),
+        (0.62,1.0,-2.35),(0.84,1.0,-2.35),(0.76,1.3,-2.35),(1.0,1.25,-2.35),(0.88,1.52,-2.35),(1.0,1.5,-2.35)], EARIN, mirror=True)# legs: short thick columns, knee ring, three toes + heel pad
 for z0, z1 in ((-1.35,-0.6), (0.85,1.6)):
     for sg in (1, -1):
         p.box((sg*0.28, sg*1.02), (G+0.2,-0.7), (z0,z1), BODY)
