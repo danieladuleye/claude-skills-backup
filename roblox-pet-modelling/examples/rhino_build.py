@@ -1,3 +1,4 @@
+# rhino v4 head rebuilt from HEAD_DESIGN.md after a proper reference study (v3 head read as a rat: pointed pink snout, glint eyes)
 # rhino v3 (v2 review: plank fold bands, slab neck fold, floating axis-aligned brow/eyes - fixed by shells + side-plane features)
 # rhino v2 - custom (not in the pack). built on the pack bull/triceratops/elephant grammar.
 # v1 review: grey brick - head too small and melted into the body, tiny eyes, stick ears, plates invisible,
@@ -23,40 +24,33 @@ p.knife(p.last, [((0,0,-0.55),(0,0,1)), ((0,0,1.05),(0,0,1)), ((0,-0.55,0),(0,1,
 # so the plates read as separate masses in the silhouette, not as stuck-on strips
 p.prism_x([(-0.6,-1.55),(1.2,-1.42),(1.42,-0.95),(1.4,-0.5),(1.05,-0.42),(-0.6,-0.5)], -1.17, 1.17, PLATE)
 p.prism_x([(-0.6,1.05),(0.97,1.12),(1.04,1.5),(0.5,2.06),(-0.65,2.0)], -1.16, 1.16, PLATE)
-# neck: short and thick so the head hangs low and heavy
-p.hull(sym([(0.95,0.95,-1.55),(0.95,-0.75,-1.7),(0.85,0.75,-2.15),(0.85,-0.85,-2.2)]), BODY)
-# head: big block, nearly body-wide, slopes down to a broad snout
-p.hull(sym([(0.92,1.0,-2.1),(0.95,-0.95,-2.15),(0.86,0.85,-2.95),(0.78,0.35,-3.75),(0.72,-1.05,-3.85),(0.6,-0.1,-4.25),(0.55,-1.0,-4.3)]), BODY)
-# hooked upper lip + lower jaw with a real gap between
-p.hull(sym([(0.42,-0.7,-4.25),(0.4,-1.05,-4.3),(0.08,-0.82,-4.6),(0.08,-1.08,-4.52)]), LIP)
-p.hull(sym([(0.48,-1.12,-3.6),(0.44,-1.3,-3.65),(0.38,-1.12,-4.15),(0.36,-1.26,-4.1)]), BODY)
-p.box((-0.44,0.44), (-1.13,-1.05), (-4.2,-3.6), MOUTH)
-# horns: big front horn swept back in two segments, a real second horn behind it
-p.hull(sym([(0.34,-0.12,-3.62),(0.34,-0.12,-4.18),(0.2,0.7,-3.8),(0.2,0.7,-4.12)]), HORN)
-p.hull(sym([(0.2,0.7,-3.8),(0.2,0.7,-4.12),(0.03,1.55,-3.62),(0.03,1.48,-3.72)]), HORN)
-p.hull(sym([(0.26,0.5,-2.95),(0.26,0.45,-3.4),(0.05,1.05,-3.05),(0.05,1.02,-3.18)]), HORNB)
-# eyes + brow: built ON the head's side plane (it narrows toward the snout), not axis-aligned boxes
-def side_x(z): return 0.86 + 0.1 * (z + 2.95)
-def on_side(y0, y1, z0, z1, out0, out1, col):
-    pts = []
-    for y in (y0, y1):
-        for z in (z0, z1):
-            for o in (out0, out1):
-                pts.append((side_x(z) + o, y, z))
-    p.hull(pts, col, mirror=True)
-# (measured by raycast: side plane ~0.88 at z -2.7 -> 0.84 at -3.3; head TOP drops from ~0.9 to ~0.66 over the same span,
-#  so everything must stay under that sloped top)
-on_side(0.1, 0.5, -3.2, -2.78, -0.03, 0.008, WHITE)       # eye frame, flush with the face
-on_side(0.15, 0.45, -3.15, -2.84, 0.0, 0.018, PUPIL)      # big pupil
-on_side(0.36, 0.43, -3.08, -2.99, 0.01, 0.026, WHITE)     # catch-light
-# brow: chunky ledge just above the eye, under the sloped head top, tucked into the face
-p.hull([(side_x(-2.74)-0.2, 0.72, -2.74), (side_x(-2.74)+0.012, 0.7, -2.74), (side_x(-2.74)-0.2, 0.52, -2.74), (side_x(-2.74)+0.012, 0.52, -2.74),
-        (side_x(-3.22)-0.2, 0.62, -3.22), (side_x(-3.22)+0.012, 0.6, -3.22), (side_x(-3.22)-0.2, 0.5, -3.22), (side_x(-3.22)+0.012, 0.5, -3.22)], PLATE, mirror=True)# ears: thick rounded leaves rooted IN the head top, flared out; pink inner face slightly recessed on the front
-p.hull([(0.48,0.88,-2.34),(0.8,0.88,-2.34),(0.48,0.88,-2.12),(0.8,0.88,-2.12),
-        (0.7,1.32,-2.36),(1.08,1.24,-2.36),(0.7,1.32,-2.12),(1.08,1.24,-2.12),
-        (0.84,1.62,-2.3),(1.06,1.56,-2.3),(0.84,1.62,-2.18),(1.06,1.56,-2.18)], BODY, mirror=True)
-p.hull([(0.62,1.0,-2.37),(0.84,1.0,-2.37),(0.76,1.3,-2.37),(1.0,1.25,-2.37),(0.88,1.52,-2.37),(1.0,1.5,-2.37),
-        (0.62,1.0,-2.35),(0.84,1.0,-2.35),(0.76,1.3,-2.35),(1.0,1.25,-2.35),(0.88,1.52,-2.35),(1.0,1.5,-2.35)], EARIN, mirror=True)# legs: short thick columns, knee ring, three toes + heel pad
+# ---- v4 head, built from HEAD_DESIGN.md (real rhino + low-poly rhinos + pack eye study) ----
+# neck + hump as ONE mass that sinks into the body and the skull (v4's separate hump floated)
+p.hull(sym([(0.95,0.95,-1.3),(0.95,-0.75,-1.6),(0.62,1.3,-1.35),(0.82,1.12,-1.45),(0.6,1.05,-2.05),(0.86,0.82,-2.3),(0.88,-0.92,-2.3)]), BODY)
+# skull + muzzle share the same side width where they meet and overlap, so there's no seam line by the eye
+p.hull(sym([(0.72,0.75,-2.15),(0.87,0.6,-2.15),(0.88,-0.95,-2.18),(0.68,0.47,-3.0),(0.87,0.34,-3.0),(0.62,0.38,-3.65),(0.83,0.24,-3.65),
+            (0.6,0.18,-4.28),(0.78,0.06,-4.32),(0.78,-0.86,-4.33),(0.86,-0.95,-3.3)]), BODY)   # one head mass: no skull/muzzle seam by the eye
+# upper lip: the muzzle's bottom front overhangs the jaw a little (overbite), squared like a white rhino's lip
+p.hull(sym([(0.74,-0.82,-4.36),(0.72,-0.98,-4.34),(0.8,-0.86,-3.9),(0.8,-0.98,-3.85)]), BODY)
+# mouth: dark interior recessed between lip and jaw - visible as a line at the front and along the sides
+p.hull(sym([(0.7,-0.98,-4.3),(0.7,-1.06,-4.28),(0.76,-0.98,-3.3),(0.76,-1.06,-3.3)]), MOUTH)
+# lower jaw: follows the head's silhouette, deep at the cheek, tapering and chamfered to a square chin
+p.hull(sym([(0.84,-1.02,-2.9),(0.82,-1.28,-3.0),(0.7,-1.36,-3.6),(0.68,-1.06,-4.22),(0.6,-1.3,-4.18),(0.5,-1.38,-3.95)]), BODY)
+# nostrils: thin low slits on the front face
+p.box((0.34,0.56), (-0.66,-0.6), (-4.35,-4.31), DARK, mirror=True)# horns: the big one at the front top of the muzzle in two segments, the second on the forehead
+p.hull(sym([(0.34,0.1,-3.75),(0.34,0.05,-4.25),(0.18,0.85,-3.88),(0.18,0.82,-4.18)]), HORN)
+p.hull(sym([(0.18,0.85,-3.88),(0.18,0.82,-4.18),(0.03,1.62,-3.8),(0.03,1.57,-3.9)]), HORN)
+p.hull(sym([(0.24,0.4,-3.05),(0.24,0.38,-3.45),(0.05,0.92,-3.18),(0.05,0.9,-3.3)]), HORNB)
+# eyes: pack construction - white plate flush on the flat side, pupil inset with an even border, no glint.
+# placed like a real rhino: behind the second horn, mid-height
+p.box((0.85,0.884), (-0.26,0.26), (-2.86,-2.42), WHITE, mirror=True)
+p.box((0.87,0.888), (-0.19,0.19), (-2.79,-2.49), PUPIL, mirror=True)
+# ears: cupped - a thick rim leaf rooted wide into the skull top, the pink bowl recessed into its front face
+p.hull([(0.44,0.6,-2.4),(0.8,0.56,-2.4),(0.44,0.6,-2.1),(0.8,0.56,-2.1),
+        (0.66,1.08,-2.42),(1.04,1.0,-2.42),(0.66,1.08,-2.12),(1.04,1.0,-2.12),
+        (0.8,1.4,-2.36),(1.0,1.36,-2.36),(0.8,1.4,-2.18),(1.0,1.36,-2.18)], BODY, mirror=True)
+p.hull([(0.6,0.84,-2.43),(0.82,0.8,-2.43),(0.74,1.08,-2.43),(0.96,1.02,-2.43),(0.84,1.3,-2.43),(0.95,1.28,-2.43),
+        (0.62,0.86,-2.34),(0.8,0.82,-2.34),(0.74,1.06,-2.34),(0.94,1.02,-2.34),(0.84,1.26,-2.34),(0.93,1.25,-2.34)], EARIN, mirror=True)# legs: short thick columns, knee ring, three toes + heel pad
 for z0, z1 in ((-1.35,-0.6), (0.85,1.6)):
     for sg in (1, -1):
         p.box((sg*0.28, sg*1.02), (G+0.2,-0.7), (z0,z1), BODY)
@@ -65,7 +59,7 @@ for z0, z1 in ((-1.35,-0.6), (0.85,1.6)):
         p.box((xa,xb), (G,G+0.22), (z0-0.14,z0+0.24), TOE, mirror=True)
     p.box((0.28,1.02), (G,G+0.2), (z0+0.24,z1), TOE, mirror=True)
 # tail: thin, hangs from the rump, dark tuft
-p.hull(sym([(0.1,0.35,1.95),(0.1,0.12,1.98),(0.08,-0.55,2.2),(0.08,-0.38,2.24)]), BODY)
+p.hull(sym([(0.1,0.35,1.95),(0.1,0.12,1.98),(0.075,-0.82,2.26),(0.075,-0.7,2.32)]), BODY)   # runs INTO the tuft so there's no chip at the join
 p.prism_x([(-0.52,2.14),(-0.52,2.36),(-0.8,2.4),(-0.9,2.3),(-1.02,2.34),(-0.94,2.16),(-0.8,2.1)], -0.12, 0.12, DARK)
 
 M = ref.matrix_world.copy(); M.translation.x = 100; M.translation.y = 0
