@@ -462,7 +462,7 @@ def add_level_paws(rig, meshes, legs):
 
 
 
-def fk_walk(rig, name, N, legs, phases, amp=15, fold=(45, 35), toe=15, stance=0.62, extra=None):
+def fk_walk(rig, name, N, legs, phases, amp=15, fold=(45, 35), toe=15, stance=0.62, extra=None, lift=0.0):
     """THE method that looked right on the lion/camel/ostrich: each leg swings STIFF from the hip, straight while planted,
     the lower joint folds only in the air. no IK (IK flexes knees under the body bob = wobble). paws stay level (paw bone
     copies the static ik_ target). body height is computed smoothly from the most upright planted leg - no per-frame
@@ -488,6 +488,7 @@ def fk_walk(rig, name, N, legs, phases, amp=15, fold=(45, 35), toe=15, stance=0.
             R(K, up, "X", [(f, th)])                                         # +X swings the paw forward
             R(K, sh, "X", [(f, -(fold[0] if kind == "front" else fold[1]) * fo)])
             R(K, "ik_" + up, "X", [(f, roll)])                              # paw curl in the air, flat when planted
+            L(K, up, "Y", [(f, lift * fo)])                                 # short legs: the fold alone barely clears the ground = "ice skating"
         # body sits on the most upright planted leg
         drop = min(Ln * (1 - math.cos(math.radians(th))) for th, Ln in planted) if planted else 0.0
         L(K, "root", "Y", [(f, -drop)])
