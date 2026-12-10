@@ -169,3 +169,48 @@ def convex_ok(c, tol=0.025):   # 0.06 let jagged feather tips / ear tufts get sm
     fs = [g for g in r["geom"] if isinstance(g, bmesh.types.BMFace)]
     worst = max((tree.find_nearest(f.calc_center_median())[3] or 0) for f in fs) if fs else 0
     b.free(); return worst < tol
+
+
+def project_texture(mine, orig, img_name, S=512, rim=True):
+    """copy the original's painted texture (spots, tips, hooves) onto my UVs: per texel -> 3D point -> nearest point on the
+    original -> its UV -> its pixel. STUDY TRACES ONLY - shipped pets get our own texture (see SKILL.md own-design rule)."""
+    from mathutils import Vector
+    from mathutils.bvhtree import BVHTree
+    from mathutils.geometry import barycentric_transform
+    tex = [n.image for s in orig.material_slots for n in s.material.node_tree.nodes if n.type == "TEX_IMAGE" and n.image and "diff" in n.image.name][0]
+    TP = np.array(tex.pixels[:]).reshape(tex.size[1], tex.size[0], 4)
+    om = orig.data; om.calc_loop_triangles(); ouv = om.uv_layers.active.data
+    ot = [(t.vertices[:], t.loops[:]) for t in om.loop_triangles]
+    tree = BVHTree.FromPolygons([v.co[:] for v in om.vertices], [t[0] for t in ot])
+    me = mine.data; me.calc_loop_triangles(); uv = me.uv_layers.active.data
+    out = np.zeros((S, S, 3)); have = np.zeros((S, S), bool)
+    for t in me.loop_triangles:
+        U = [Vector((uv[l].uv.x * S, uv[l].uv.y * S, 0)) for l in t.loops]; P = [me.vertices[v].co for v in t.vertices]
+        d = (U[1] - U[0]).cross(U[2] - U[0]).z
+        if abs(d) < 1e-9: continue
+        n = me.polygons[t.polygon_index].normal
+        for y in range(int(max(0, min(u.y for u in U))), int(min(S - 1, max(u.y for u in U)) + 1) + 1):
+            for x in range(int(max(0, min(u.x for u in U))), int(min(S - 1, max(u.x for u in U)) + 1) + 1):
+                q = Vector((x + 0.5, y + 0.5, 0))
+                a = (U[1] - q).cross(U[2] - q).z / d; b = (U[2] - q).cross(U[0] - q).z / d
+                if min(a, b, 1 - a - b) < -0.02: continue
+                p = barycentric_transform(q, U[0], U[1], U[2], P[0], P[1], P[2])
+                hit = tree.find_nearest(p + n * 0.01)
+                if hit[2] is None: continue
+                vi, li = ot[hit[2]]; o = [om.vertices[v].co for v in vi]; ou = [Vector((ouv[l].uv.x, ouv[l].uv.y, 0)) for l in li]
+                w = barycentric_transform(hit[0], o[0], o[1], o[2], ou[0], ou[1], ou[2])
+                out[y, x] = TP[min(TP.shape[0]-1, max(0, int(w.y * TP.shape[0]))), min(TP.shape[1]-1, max(0, int(w.x * TP.shape[1]))), :3]; have[y, x] = True
+    for _ in range(6):                                     # grow into the gutters
+        m = ~have
+        if not m.any(): break
+        acc = np.zeros_like(out); cnt = np.zeros((S, S))
+        for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            acc += np.roll(np.roll(out, dy, 0), dx, 1) * np.roll(np.roll(have, dy, 0), dx, 1)[..., None]; cnt += np.roll(np.roll(have, dy, 0), dx, 1)
+        f = m & (cnt > 0); out[f] = acc[f] / cnt[f][:, None]; have |= f
+    rgb = out
+    if rim:
+        rm = rim_mask(mine, S, max(1.8, S * 0.013)); warm = np.minimum(1, rgb * np.array([1.55, 1.42, 1.25]) + 0.05)
+        rgb = rgb * (1 - 0.45 * rm[..., None]) + warm * (0.45 * rm[..., None])
+    img = bpy.data.images[img_name]
+    if tuple(img.size) != (S, S): img.scale(S, S)
+    img.pixels[:] = np.dstack([rgb, np.ones((S, S))]).ravel(); return img
