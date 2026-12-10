@@ -1,0 +1,107 @@
+# auto-trace: read a pack model's welded components, rebuild each with my own primitives (hulls / chains / split hulls),
+# colour from the median of its texture. per-model overrides handle bent or notched parts.
+import bpy, bmesh, numpy as np
+exec(open(r"C:\Users\Eriol\.claude\skills\roblox-pet-modelling\scripts\petlib.py").read())
+
+def components(orig):
+    me = orig.data
+    tex = [n.image for s in orig.material_slots for n in s.material.node_tree.nodes if n.type == "TEX_IMAGE" and n.image and "diff" in n.image.name][0]
+    px = np.array(tex.pixels[:]).reshape(tex.size[1], tex.size[0], 4)
+    bm = bmesh.new(); bm.from_mesh(me); bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.003); bm.verts.ensure_lookup_table()
+    uvl = bm.loops.layers.uv.active; seen = set(); out = []
+    for v in bm.verts:
+        if v.index in seen: continue
+        st = [v]; s = []; seen.add(v.index)
+        while st:
+            x = st.pop(); s.append(x)
+            for e in x.link_edges:
+                y = e.other_vert(x)
+                if y.index not in seen: seen.add(y.index); st.append(y)
+        fs = {f for p in s for f in p.link_faces}; cols = []
+        for f in fs:
+            uvs = [l[uvl].uv for l in f.loops]; cu = sum(u.x for u in uvs) / len(uvs); cv = sum(u.y for u in uvs) / len(uvs)
+            cols.append(px[min(px.shape[0]-1, int(cv*px.shape[0])), min(px.shape[1]-1, int(cu*px.shape[1])), :3])
+        m = np.median(np.array(cols), 0)
+        pts = sorted({(round(p.co.x, 4), round(p.co.y, 4), round(p.co.z, 4)) for p in s})
+        # thin plates (membranes, fins, ears): keep the real outline = boundary loop of the big flat cap faces
+        ext = [max(q[i] for q in pts) - min(q[i] for q in pts) for i in range(3)]
+        thin = min(range(3), key=lambda i: ext[i])
+        loop = None
+        if ext[thin] < 0.2 and sorted(ext)[1] > 0.6:
+            cap = [f for f in fs if f.normal[thin] < -0.9]
+            from collections import Counter
+            cnt = Counter(e for f in cap for e in f.edges)
+            bnd = [e for e, k in cnt.items() if k == 1]
+            adj = {}
+            for e in bnd:
+                a, b = e.verts; adj.setdefault(a, []).append(b); adj.setdefault(b, []).append(a)
+            if adj and all(len(v_) == 2 for v_ in adj.values()):
+                start = next(iter(adj)); lp = [start]; prev = None; cur = start
+                while True:
+                    nxt = [n for n in adj[cur] if n is not prev][0]
+                    if nxt is start: break
+                    prev, cur = cur, nxt; lp.append(cur)
+                if len(lp) == len(adj): loop = [tuple(v_.co) for v_ in lp]
+        polys = [[tuple(v_.co) for v_ in f.verts] for f in fs]
+        out.append({"pts": pts, "polys": polys, "col": "#%02x%02x%02x" % tuple(int(c*255) for c in m), "thin": thin, "loop": loop,
+                    "t0": min(q[thin] for q in pts), "t1": max(q[thin] for q in pts)})
+    bm.free(); return out
+
+def autotrace(orig, name, coll_name, offset_x, overrides=None):
+    """overrides(comp, p) -> True if it built the component itself"""
+    coll = bpy.data.collections.get(coll_name) or bpy.data.collections.new(coll_name)
+    if coll.name not in bpy.context.scene.collection.children: bpy.context.scene.collection.children.link(coll)
+    p = Pet(); comps = components(orig)
+    for c in comps:
+        xs = [q[0] for q in c["pts"]]
+        if max(xs) < -0.01: continue                       # mirrored copy of a one-sided part - built via mirror
+        if overrides and overrides(c, p): continue
+        one = min(xs) > 0.01
+        if c.get("loop"):                                   # outline plate: extrude the real (concave-safe) outline
+            for sg in ([1, -1] if one else [1]):
+                vs = []
+                for co in c["loop"]:
+                    q = list(co); q[c["thin"]] = c["t0"]; q[0] *= sg; vs.append(p.bm.verts.new(q))
+                if sg == -1: vs.reverse()
+                f = p.bm.faces.new(vs)
+                r = bmesh.ops.extrude_face_region(p.bm, geom=[f])
+                nv = [g for g in r["geom"] if isinstance(g, bmesh.types.BMVert)]
+                for v in nv: v.co[c["thin"]] = c["t1"]
+                faces = list({ff for v in vs + nv for ff in v.link_faces})
+                bmesh.ops.recalc_face_normals(p.bm, faces=faces); p._tag(faces, c["col"])
+            continue
+        if not convex_ok(c):
+            # non-convex piece a hull would fill in (finger frames etc): rebuild it from its own polygons
+            for sg in ([1, -1] if one else [1]):
+                vmap = {}
+                fl = []
+                for poly in c["polys"]:
+                    vs = []
+                    for co in poly:
+                        k = (round(sg*co[0], 4), round(co[1], 4), round(co[2], 4))
+                        if k not in vmap: vmap[k] = p.bm.verts.new(k)
+                        vs.append(vmap[k])
+                    if sg == -1: vs.reverse()
+                    try: fl.append(p.bm.faces.new(vs))
+                    except ValueError: pass
+                p._tag(fl, c["col"])
+            continue
+        p.hull(c["pts"], c["col"], mirror=one)
+    M = orig.matrix_world.copy(); M.translation.x += offset_x
+    ob = p.build(name, coll, M)
+    return ob, comps
+
+def convex_ok(c, tol=0.06):
+    """is a convex hull a faithful stand-in? sample the hull's face centres against the original piece's surface"""
+    from mathutils.bvhtree import BVHTree
+    vs = sorted({co for poly in c["polys"] for co in poly}); idx = {co: i for i, co in enumerate(vs)}
+    tree = BVHTree.FromPolygons([tuple(v) for v in vs], [[idx[co] for co in poly] for poly in c["polys"]])
+    b = bmesh.new(); hv = [b.verts.new(q) for q in c["pts"]]
+    if len(hv) < 4: b.free(); return True
+    try:
+        r = bmesh.ops.convex_hull(b, input=hv)
+    except Exception:
+        b.free(); return True
+    fs = [g for g in r["geom"] if isinstance(g, bmesh.types.BMFace)]
+    worst = max((tree.find_nearest(f.calc_center_median())[3] or 0) for f in fs) if fs else 0
+    b.free(); return worst < tol

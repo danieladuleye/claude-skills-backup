@@ -1,0 +1,215 @@
+# pet building kit - built up from the chicken, used for every pack animal after it
+import bpy, bmesh, math, numpy as np
+from mathutils import Vector
+
+import os
+SP = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else os.path.expanduser(r"~\.claude\skills\roblox-pet-modelling\scripts")
+
+def hexcol(h):
+    # attribute colours are linear; hex is sRGB. skipping this bleached every pet
+    h = h.lstrip("#"); s = [int(h[i:i+2], 16) / 255 for i in (0, 2, 4)]
+    return tuple(c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in s) + (1.0,)
+
+class Pet:
+    """collects parts into one bmesh; each face remembers its colour"""
+    def __init__(self):
+        self.bm = bmesh.new(); self.cols = []
+
+    def _tag(self, faces, col):
+        for f in faces: self.cols.append((f, hexcol(col)))
+
+    def hull(self, pts, col, mirror=False):
+        sets = [pts] + ([[(-x, y, z) for x, y, z in pts]] if mirror else [])
+        for s in sets:
+            vs = [self.bm.verts.new(p) for p in s]
+            r = bmesh.ops.convex_hull(self.bm, input=vs)
+            # convex_hull leaves unused interior verts behind, drop them
+            junk = list({v for v in r["geom_interior"] + r["geom_unused"] if isinstance(v, bmesh.types.BMVert)})
+            if junk: bmesh.ops.delete(self.bm, geom=junk, context="VERTS")
+            fs = [g for g in r["geom"] if isinstance(g, bmesh.types.BMFace)]
+            self._tag(fs, col); self.last = fs
+
+    def knife(self, part_faces, cuts, paint):
+        """knife-cut one part with planes [(co, no), ...] then colour its faces by centre: paint(center)->hex.
+        this is how the pack does mouths and two-tone heads: cut lines in the same mesh, not extra parts"""
+        seed = part_faces[0].verts[0]
+        for co, no in cuts:
+            geom = self._island(seed)
+            bmesh.ops.bisect_plane(self.bm, geom=geom, plane_co=co, plane_no=no, clear_inner=False, clear_outer=False)
+        faces = [g for g in self._island(seed) if isinstance(g, bmesh.types.BMFace)]
+        self.cols = [(f, c) for f, c in self.cols if f.is_valid and f not in set(faces)]
+        for f in faces: self.cols.append((f, hexcol(paint(f.calc_center_median()))))
+
+    def inset(self, faces, thickness, depth, inner_col, rim_col):
+        """real inset panel (rim + recessed middle) - for wing panels, chest patches, anything that reads as a step in the model"""
+        r = bmesh.ops.inset_region(self.bm, faces=faces, thickness=thickness, depth=depth, use_even_offset=True)
+        self._tag(faces, inner_col); self._tag(r["faces"], rim_col)
+
+    def _island(self, seed):
+        seen = {seed}; st = [seed]
+        while st:
+            v = st.pop()
+            for e in v.link_edges:
+                o = e.other_vert(v)
+                if o not in seen: seen.add(o); st.append(o)
+        edges = {e for v in seen for e in v.link_edges}; faces = {f for v in seen for f in v.link_faces}
+        return list(seen) + list(edges) + list(faces)
+
+    def box(self, x, y, z, col, mirror=False):
+        pts = [(a, b, c) for a in x for b in y for c in z]
+        self.hull(pts, col, mirror)
+
+    def prism_x(self, prof_yz, x0, x1, col, mirror=False):
+        """concave-safe: profile in the YZ plane, extruded from x0 to x1"""
+        for sgn in ([1, -1] if mirror else [1]):
+            a, b = sgn * x0, sgn * x1
+            vs = [self.bm.verts.new((a, y, z)) for y, z in prof_yz]
+            f = self.bm.faces.new(vs)
+            r = bmesh.ops.extrude_face_region(self.bm, geom=[f])
+            nv = [g for g in r["geom"] if isinstance(g, bmesh.types.BMVert)]
+            for v in nv: v.co.x = b
+            faces = list({ff for v in vs + nv for ff in v.link_faces})
+            bmesh.ops.recalc_face_normals(self.bm, faces=faces)
+            self._tag(faces, col)
+
+    def build(self, name, coll, matrix):
+        old = bpy.data.objects.get(name)
+        if old: bpy.data.objects.remove(old, do_unlink=True)
+        me = bpy.data.meshes.new(name)
+        cmap = {f: c for f, c in self.cols if f.is_valid}
+        self.bm.faces.index_update(); self.bm.verts.index_update()
+        order = [cmap.get(f, (1, 0, 1, 1)) for f in self.bm.faces]
+        # height inside each part (0 bottom .. 1 top, up = local Y) - drives the painted per-part gradient
+        hloc = [0.5] * len(self.bm.verts); seen = set()
+        for v in self.bm.verts:
+            if v in seen: continue
+            isl = [v]; st = [v]; seen.add(v)
+            while st:
+                x = st.pop()
+                for e in x.link_edges:
+                    o = e.other_vert(x)
+                    if o not in seen: seen.add(o); st.append(o); isl.append(o)
+            lo = min(q.co.y for q in isl); hi = max(q.co.y for q in isl)
+            for q in isl: hloc[q.index] = (q.co.y - lo) / (hi - lo) if hi - lo > 1e-5 else 0.5
+        self.bm.to_mesh(me); self.bm.free()
+        at = me.attributes.new("partcol", "FLOAT_COLOR", "FACE")
+        for i, c in enumerate(order): at.data[i].color = c
+        ha = me.attributes.new("hloc", "FLOAT", "POINT")
+        for i, h in enumerate(hloc): ha.data[i].value = h
+        ob = bpy.data.objects.new(name, me); coll.objects.link(ob); ob.matrix_world = matrix
+        return ob
+
+def uv_and_paint(ob, img_name, size=256, sat=1.0, painted=True):
+    """smart UV, bake base + light in cycles, grade to the pack look"""
+    sc = bpy.context.scene
+    for o in bpy.context.selected_objects: o.select_set(False)
+    ob.select_set(True); bpy.context.view_layer.objects.active = ob
+    bpy.ops.object.mode_set(mode="EDIT"); bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.uv.smart_project(angle_limit=math.radians(60), island_margin=0.02)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    saved = {o.name: o.hide_render for o in bpy.data.objects}
+    for o in bpy.data.objects:
+        if o.type == "MESH": o.hide_render = o is not ob
+    def bake(kind, emit, attr="partcol"):
+        m = bpy.data.materials.get("PL_Bake") or bpy.data.materials.new("PL_Bake"); m.use_nodes = True
+        nt = m.node_tree; nt.nodes.clear(); out = nt.nodes.new("ShaderNodeOutputMaterial")
+        at = nt.nodes.new("ShaderNodeAttribute"); at.attribute_name = attr
+        if emit:
+            e = nt.nodes.new("ShaderNodeEmission"); nt.links.new(at.outputs["Color"], e.inputs[0]); nt.links.new(e.outputs[0], out.inputs[0])
+        else:
+            d = nt.nodes.new("ShaderNodeBsdfDiffuse"); d.inputs[0].default_value = (1, 1, 1, 1); nt.links.new(d.outputs[0], out.inputs[0])
+        im = bpy.data.images.new("_pl_" + kind + attr, size, size, float_buffer=True)
+        t = nt.nodes.new("ShaderNodeTexImage"); t.image = im; nt.nodes.active = t
+        ob.data.materials.clear(); ob.data.materials.append(m)
+        bpy.ops.object.bake(type=kind)
+        a = np.array(im.pixels[:]).reshape(size, size, 4); bpy.data.images.remove(im); return a
+    bg = sc.world.node_tree.nodes["Background"]; old = (tuple(bg.inputs[0].default_value), bg.inputs[1].default_value)
+    bg.inputs[0].default_value = (1, 1, 1, 1); bg.inputs[1].default_value = 0.8
+    sd = bpy.data.lights.new("PL_Sun", "SUN"); sd.energy = 2.2; sd.angle = math.radians(25)
+    sun = bpy.data.objects.new("PL_Sun", sd); sc.collection.objects.link(sun)
+    # light from above and the pet's front, in world space
+    sun.rotation_euler = (math.radians(35), 0, math.radians(200))
+    eng = sc.render.engine; sc.render.engine = "CYCLES"; sc.cycles.samples = 96
+    b = sc.render.bake; b.margin = 4; b.use_pass_direct = b.use_pass_indirect = True; b.use_pass_color = False
+    base = bake("EMIT", True); light = bake("DIFFUSE", False)
+    # float bakes come back LINEAR; the final image is sRGB. writing linear into it made everything rusty-dark
+    to_srgb = lambda a: np.where(a <= 0.0031308, a * 12.92, 1.055 * np.power(np.clip(a, 0, None), 1 / 2.4) - 0.055)
+    base[..., :3] = to_srgb(base[..., :3]); light[..., :3] = to_srgb(light[..., :3])
+    hl = bake("EMIT", True, "hloc")[..., 0] if "hloc" in ob.data.attributes else np.full((size, size), 0.5)
+    bpy.data.objects.remove(sun); bpy.data.lights.remove(sd)
+    bg.inputs[0].default_value, bg.inputs[1].default_value = old; sc.render.engine = eng
+    for n, h in saved.items():
+        if n in bpy.data.objects: bpy.data.objects[n].hide_render = h
+    def blur(a, k):
+        P = np.pad(a, k, mode="edge")
+        return sum(P[k+dy:k+dy+size, k+dx:k+dx+size] for dy in range(-k, k+1) for dx in range(-k, k+1)) / (2*k+1)**2
+    Lb = blur(light[..., :3].mean(-1), 2)
+    if painted:
+        # painted look: deep occlusion + light-top/dark-bottom gradient on every part + warm lights / cool shadows + brush grain
+        ao = np.clip((Lb - 0.15) / 0.85, 0, 1) ** 1.3
+        # v2 after the camel went rusty: shallower occlusion, gentler cool shift - keep the pack's light, airy paint
+        s = (0.70 + 0.30 * ao) * (0.84 + 0.24 * np.clip(hl, 0, 1))
+        covered = base[..., 3] > 0.5 if base.shape[-1] == 4 else np.ones(s.shape, bool)
+        s = s / max(1e-6, float(s[covered].mean()))        # chosen colour = the average, shading goes both ways
+        rgb = base[..., :3] * s[..., None] * 1.03
+        t = np.clip((s - 0.72) / 0.3, 0, 1)[..., None]
+        rgb *= np.array([0.97, 0.99, 1.03]) * (1 - t) + np.array([1.03, 1.01, 0.97]) * t
+        rng = np.random.default_rng(7); grain = blur(rng.normal(0, 1, (size, size)), 3)
+        # grain reads as dirt on whites -> fade it out on bright, unsaturated colours
+        mx = base[..., :3].max(-1); satv = (mx - base[..., :3].min(-1)) / np.maximum(mx, 1e-6)
+        clean = np.clip((mx - 0.7) / 0.25, 0, 1) * np.clip(1 - satv / 0.25, 0, 1)
+        rgb *= (1 + 0.035 * (1 - clean) * grain / max(1e-6, grain.std()))[..., None]
+    else:
+        shade = (0.70 + 0.30 * np.clip((Lb - 0.25) / 0.75, 0, 1) ** 1.8)[..., None]
+        rgb = base[..., :3] * shade * 1.08
+    if sat != 1.0:
+        v = rgb.max(-1, keepdims=True); rgb = v - (v - rgb) * sat
+    rgb = np.clip(rgb, 0, 1)
+    img = bpy.data.images.get(img_name) or bpy.data.images.new(img_name, size, size)
+    img.pixels[:] = np.concatenate([rgb, np.ones((size, size, 1))], -1).ravel()
+    mat = bpy.data.materials.get(img_name + "_Mat") or bpy.data.materials.new(img_name + "_Mat"); mat.use_nodes = True
+    nt = mat.node_tree; bs = nt.nodes.get("Principled BSDF")
+    tn = nt.nodes.get("Atlas") or nt.nodes.new("ShaderNodeTexImage"); tn.name = "Atlas"; tn.image = img
+    nt.links.new(tn.outputs[0], bs.inputs["Base Color"]); bs.inputs["Roughness"].default_value = 0.8
+    ob.data.materials.clear(); ob.data.materials.append(mat)
+    return img
+
+def make_action(rig, name, length, keys):
+    """keys: {(bone, 'rotation_euler'|'location', axis): [(frame, value), ...]}; every bone gets rest keys so nothing leaks"""
+    P = rig.pose.bones
+    a = bpy.data.actions.get(name)
+    if a: bpy.data.actions.remove(a)
+    a = bpy.data.actions.new(name); a.use_fake_user = True
+    rig.animation_data_create(); ad = rig.animation_data
+    mutes = [t.mute for t in ad.nla_tracks]
+    for t in ad.nla_tracks: t.mute = True
+    ad.action = a
+    for pb in P:
+        pb.rotation_mode = "XYZ"; pb.rotation_euler = (0, 0, 0); pb.location = (0, 0, 0)
+        for f in (0, length): pb.keyframe_insert("rotation_euler", frame=f); pb.keyframe_insert("location", frame=f)
+    for (b, path, i), pts in keys.items():
+        for f, v in pts: getattr(P[b], path)[i] = v; P[b].keyframe_insert(path, index=i, frame=f)
+        getattr(P[b], path)[i] = 1.0 if path == "scale" else 0.0   # scale rests at 1, not 0
+    ad.action = None
+    for t, m in zip(ad.nla_tracks, mutes): t.mute = m
+    a.frame_range = (0, length); return a
+
+def wave(amp, period, phase, length, off=0.0, step=4):
+    """smooth looping sine keys - period must divide length"""
+    return [(f, off + amp * math.sin(2 * math.pi * f / period + phase)) for f in range(0, length + 1, step)]
+
+def loop(obj, action, reps):
+    obj.animation_data_create(); ad = obj.animation_data; ad.action = None
+    for t in list(ad.nla_tracks): ad.nla_tracks.remove(t)
+    st = ad.nla_tracks.new().strips.new(action.name, 0, action); st.repeat = reps
+    return st
+
+def measure(orig, mine, n=4000):
+    """mean/max distance orig->mine surface (local frames assumed identical up to translation)"""
+    from mathutils.bvhtree import BVHTree
+    dg = bpy.context.evaluated_depsgraph_get()
+    def tree(o):
+        bm = bmesh.new(); bm.from_object(o, dg); return BVHTree.FromBMesh(bm), [v.co.copy() for v in bm.verts]
+    to, vo = tree(orig); tm, vm = tree(mine)
+    d1 = [tm.find_nearest(p)[3] for p in vo]; d2 = [to.find_nearest(p)[3] for p in vm]
+    return {"orig_to_mine_mean": round(sum(d1)/len(d1), 4), "orig_to_mine_max": round(max(d1), 3), "mine_to_orig_max": round(max(d2), 3)}

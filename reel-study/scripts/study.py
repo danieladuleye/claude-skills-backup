@@ -38,6 +38,12 @@ FFMPEG = find_exe("ffmpeg", (
     os.path.join(HOME, ".vscode", "extensions", "kilocode.kilo-code-*", "bin", "ffmpeg.exe"),
 ))
 YTDLP = find_exe("yt-dlp")
+# Prefer the module version (pip-updated) over the standalone binary
+import importlib.util as _ilu
+if _ilu.find_spec("yt_dlp"):
+    _YTDLP_CMD = [sys.executable, "-m", "yt_dlp"]
+else:
+    _YTDLP_CMD = [YTDLP]
 FONT = "C\\:/Windows/Fonts/arialbd.ttf" if os.name == "nt" else "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 
 
@@ -109,9 +115,12 @@ def fetch(url, root):
         return vid, d, video, None
     tmp = os.path.join(root, "_dl")
     os.makedirs(tmp, exist_ok=True)
-    r = run([YTDLP, "-q", "--no-warnings", "--no-playlist", "--ffmpeg-location", os.path.dirname(FFMPEG),
-             "--js-runtimes", "node",
-             "-o", os.path.join(tmp, "%(id)s.%(ext)s"), "--write-info-json", "--print", "after_move:filepath"] + _COOKIES_ARGS + [url])
+    r = run([*_YTDLP_CMD, "-q", "--no-warnings", "--no-playlist", "--ffmpeg-location", os.path.dirname(FFMPEG),
+             "--js-runtimes", "node", "--remote-components", "ejs:github",
+             "--socket-timeout", "30", "--retries", "3", "--fragment-retries", "3",
+             "--extractor-args", "youtube:player_client=web",
+             "-o", os.path.join(tmp, "%(id)s.%(ext)s"), "--write-info-json", "--print", "after_move:filepath"] + _COOKIES_ARGS + [url],
+            timeout=300)
     paths = [p for p in r.stdout.strip().splitlines() if p.strip()]
     if r.returncode != 0 or not paths:
         return None, None, None, (r.stderr.strip() or "no file")[-400:]
