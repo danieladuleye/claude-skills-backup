@@ -344,3 +344,108 @@ def add_joint(ob, rig, parent_bone, child_bone, cut_y, blend=0.5):
         p.tail = knee; c.parent = p; c.use_connect = False
         bpy.ops.object.mode_set(mode="OBJECT")
     return knee
+
+
+def add_leg_ik(rig, legs, pole_dist=2.0):
+    """legs: {upper_bone: (shin_bone, 'front'|'hind')}. adds ik_<upper> target at the paw + pole_<upper>, IK chain 2 on the shin.
+    targets have no parent, so the body/root can move while paws stay planted. front joints point forward, hind joints back."""
+    from mathutils import Vector
+    for o in bpy.context.selected_objects: o.select_set(False)
+    bpy.context.view_layer.objects.active = rig; bpy.ops.object.mode_set(mode="EDIT"); eb = rig.data.edit_bones
+    for up, (sh, kind) in legs.items():
+        s = eb[sh]; paw = s.tail.copy(); jt = s.head.copy()
+        for n, h in (("ik_" + up, paw), ("pole_" + up, Vector((jt.x, jt.y, jt.z + (-pole_dist if kind == "front" else pole_dist))))):
+            b = eb.get(n) or eb.new(n); b.head = h; b.tail = h + Vector((0, 0.25, 0)); b.roll = 0; b.parent = None; b.use_deform = False
+    bpy.ops.object.mode_set(mode="OBJECT")
+    for up, (sh, kind) in legs.items():
+        pb = rig.pose.bones[sh]
+        for c in list(pb.constraints): pb.constraints.remove(c)
+        c = pb.constraints.new("IK"); c.target = rig; c.subtarget = "ik_" + up; c.pole_target = rig; c.pole_subtarget = "pole_" + up
+        c.chain_count = 2; c.use_tail = True
+    # pick the pole angle that bends each joint the right way (measured, not guessed)
+    best = {}
+    for up, (sh, kind) in legs.items():
+        pb = rig.pose.bones[sh]; ik = rig.pose.bones["ik_" + up]; want = -1 if kind == "front" else 1
+        rest = rig.data.bones[sh].head_local.z; score = {}
+        for ang in (-90, 90, 0, 180):
+            pb.constraints[0].pole_angle = math.radians(ang); ik.location = (0, 0.35, 0)   # lift the paw: joint must flex
+            bpy.context.view_layer.update(); dz = pb.head.z - rest
+            straight = abs((pb.tail - pb.head).normalized().x)                          # penalise sideways splay
+            score[ang] = want * dz - straight
+        ik.location = (0, 0, 0); best[up] = max(score, key=score.get); pb.constraints[0].pole_angle = math.radians(best[up])
+    bpy.context.view_layer.update(); return best
+
+def ik_walk(rig, name, N, legs, phases, stride, lift, stance=0.62, bob=0.03, extra=None, toe=22):
+    """planted-foot walk: paw targets slide back linearly on the ground in stance (=the ground moving), arc forward in swing.
+    legs/phases: {upper_bone: phase}. extra(K, R, L, f, t) adds body/head/tail keys. -Z is forward."""
+    AX = {pb.name: {a: max(((i, 1 if pb.bone.matrix_local.to_3x3().col[i][k] > 0 else -1, abs(pb.bone.matrix_local.to_3x3().col[i][k])) for i in range(3)), key=lambda q: q[2])[:2] for a, k in (("X", 0), ("Y", 1), ("Z", 2))} for pb in rig.pose.bones}
+    def R(K, b, A, pts):
+        i, s = AX[b][A]; K.setdefault((b, "rotation_euler", i), []).extend((f, s * math.radians(v)) for f, v in pts)
+    def L(K, b, A, pts):
+        i, s = AX[b][A]; K.setdefault((b, "location", i), []).extend((f, s * v) for f, v in pts)
+    K = {}
+    for f in range(N + 1):
+        t = f / N
+        for up, ph in phases.items():
+            u = (t - ph) % 1
+            if u < stance: z = -stride / 2 + stride * (u / stance); y = 0.0
+            else:
+                w = (u - stance) / (1 - stance); z = stride / 2 - stride * (1 - math.cos(math.pi * w)) / 2
+                y = lift * math.sin(math.pi * w) ** 0.8
+            L(K, "ik_" + up, "Z", [(f, z)]); L(K, "ik_" + up, "Y", [(f, y)])
+            roll = toe * math.sin(math.pi * (u - stance) / (1 - stance)) if u >= stance else 0.0
+            R(K, "ik_" + up, "X", [(f, roll)])                      # paw curls in the swing, flat in stance
+        L(K, "root", "Y", [(f, -bob * (0.5 + 0.5 * math.cos(4 * math.pi * t)))])     # dips as weight lands, twice per cycle
+        if extra: extra(K, R, L, f, t)
+    a = make_action(rig, name, N, K)
+    for fc in fcurves_of(a):
+        for kp in fc.keyframe_points: kp.interpolation = "LINEAR"
+    return a
+
+def fcurves_of(a):
+    if hasattr(a, "fcurves") and len(a.fcurves): return list(a.fcurves)
+    out = []
+    for l in a.layers:
+        for st in l.strips:
+            for cb in st.channelbags: out += list(cb.fcurves)
+    return out
+
+
+def add_level_paws(rig, meshes, legs):
+    """paws stay level: the lowest separate piece of each shin becomes paw_<upper>, its own bone that copies the (unrotated) ik
+    target's rotation. the shin now ends at the ankle and the ik target sits at the ankle. run after add_leg_ik."""
+    import bmesh
+    from mathutils import Vector
+    ank = {}
+    for ob in meshes:
+        for up, (sh, kind) in legs.items():
+            gs = ob.vertex_groups[sh]; gp = ob.vertex_groups.get("paw_" + up) or ob.vertex_groups.new(name="paw_" + up)
+            bm = bmesh.new(); bm.from_mesh(ob.data); dl = bm.verts.layers.deform.verify(); seen = set(); comps = []
+            for v in bm.verts:
+                if v in seen or gs.index not in v[dl] or v[dl][gs.index] < 0.99: continue
+                I = [v]; st = [v]; seen.add(v)
+                while st:
+                    g = st.pop()
+                    for e in g.link_edges:
+                        w = e.other_vert(g)
+                        if w not in seen: seen.add(w); I.append(w); st.append(w)
+                comps.append(I)
+            paw = min(comps, key=lambda I: min(x.co.y for x in I))
+            for v in paw: del v[dl][gs.index]; v[dl][gp.index] = 1.0
+            top = max(v.co.y for v in paw); ank[up] = Vector((sum(v.co.x for v in paw) / len(paw), top, sum(v.co.z for v in paw) / len(paw)))
+            ank[up + "_low"] = min(v.co.y for v in paw)
+            bm.to_mesh(ob.data); bm.free(); ob.data.update()
+    for o in bpy.context.selected_objects: o.select_set(False)
+    bpy.context.view_layer.objects.active = rig; bpy.ops.object.mode_set(mode="EDIT"); eb = rig.data.edit_bones
+    for up, (sh, kind) in legs.items():
+        a = ank[up]; s = eb[sh]; s.tail = a
+        ik = eb["ik_" + up]; ik.head = a; ik.tail = a + Vector((0, 0.25, 0))
+        p = eb.get("paw_" + up) or eb.new("paw_" + up); p.head = a; p.tail = a + Vector((0, 0.25, 0)); p.roll = 0          # same rest orientation as the ik target, so copying its rotation is exact
+        p.parent = s; p.use_connect = False
+    bpy.ops.object.mode_set(mode="OBJECT")
+    for up in legs:
+        pb = rig.pose.bones["paw_" + up]
+        for c in list(pb.constraints): pb.constraints.remove(c)
+        c = pb.constraints.new("COPY_ROTATION"); c.target = rig; c.subtarget = "ik_" + up
+        c.target_space = "WORLD"; c.owner_space = "WORLD"
+

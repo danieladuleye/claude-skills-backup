@@ -82,3 +82,6 @@ Interleave: after a pack animal, do one NOT in the pack (own design built on the
 
 ## Legs need joints
 Every walking pet gets knee/wrist/hock joints: petlib add_joint(mesh, rig, 'fleg_L', 'fshin_L', cut_y) per leg per mesh, then fold the lower bone during swing (paw back), straight in stance. One-piece rigid legs read stiff (Daniel, 2026-12-10).
+
+## Walks use IK + level paws (2026-12-10)
+Never FK-swing rigid legs + ground-lock the root (jittery, paws tilt/slide/sink). Do: add_joint per leg -> add_leg_ik (measures pole angles) -> add_level_paws (paw = own bone copying the unrotated ik target) -> ik_walk (planted stance, arcing swing, toe curl, small double bob). Check: lowest point = 0 every frame.
