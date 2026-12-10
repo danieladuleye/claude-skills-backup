@@ -349,7 +349,8 @@ def add_joint(ob, rig, parent_bone, child_bone, cut_y, blend=0.5):
         for o in bpy.context.selected_objects: o.select_set(False)
         bpy.context.view_layer.objects.active = rig; bpy.ops.object.mode_set(mode="EDIT")
         eb = rig.data.edit_bones; p = eb[parent_bone]
-        c = eb.new(child_bone); c.head = knee; c.tail = Vector((knee.x, low.y, knee.z)); c.roll = 0
+        knee.x = p.head.x                    # keep the whole leg chain in one front/back plane (a leaning thigh swings the paw SIDEWAYS)
+        c = eb.new(child_bone); c.head = knee; c.tail = Vector((knee.x, low.y, knee.z)); c.roll = 0; p.roll = 0
         p.tail = knee; c.parent = p; c.use_connect = False
         bpy.ops.object.mode_set(mode="OBJECT")
     return knee
