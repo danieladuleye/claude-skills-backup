@@ -43,7 +43,12 @@ def components(orig):
                     prev, cur = cur, nxt; lp.append(cur)
                 if len(lp) == len(adj): loop = [tuple(v_.co) for v_ in lp]
         polys = [[tuple(v_.co) for v_ in f.verts] for f in fs]
-        out.append({"pts": pts, "polys": polys, "col": "#%02x%02x%02x" % tuple(int(c*255) for c in m), "thin": thin, "loop": loop,
+        pcols = []   # per-face colour: their texture paints several tones inside one piece (nostrils, muzzle, brows)
+        for f in fs:
+            uvs = [l[uvl].uv for l in f.loops]; cu = sum(u.x for u in uvs) / len(uvs); cv = sum(u.y for u in uvs) / len(uvs)
+            cc = px[min(px.shape[0]-1, int(cv*px.shape[0])), min(px.shape[1]-1, int(cu*px.shape[1])), :3]
+            pcols.append("#%02x%02x%02x" % tuple(int(x*255) for x in cc))
+        out.append({"pts": pts, "polys": polys, "pcols": pcols, "col": "#%02x%02x%02x" % tuple(int(c*255) for c in m), "thin": thin, "loop": loop,
                     "t0": min(q[thin] for q in pts), "t1": max(q[thin] for q in pts)})
     bm.free(); return out
 
@@ -52,6 +57,17 @@ def autotrace(orig, name, coll_name, offset_x, overrides=None):
     coll = bpy.data.collections.get(coll_name) or bpy.data.collections.new(coll_name)
     if coll.name not in bpy.context.scene.collection.children: bpy.context.scene.collection.children.link(coll)
     p = Pet(); comps = components(orig)
+    # pack eyes = a small plate with a smaller pupil nested inside it and further forward (-Z). force white / black.
+    boxes = [c for c in comps if len(c["pts"]) == 8 and min(q[0] for q in c["pts"]) > 0.01]
+    def bb(c): return [(min(q[i] for q in c["pts"]), max(q[i] for q in c["pts"])) for i in range(3)]
+    for a in boxes:
+        A = bb(a)
+        for b in boxes:
+            if a is b: continue
+            Bb = bb(b)
+            inside = all(Bb[i][0] >= A[i][0] - 1e-3 and Bb[i][1] <= A[i][1] + 1e-3 for i in (0, 1))
+            if inside and Bb[2][0] < A[2][0] - 1e-3 and (A[0][1] - A[0][0]) < 0.9:
+                a["col"] = "#f1f1f3"; a["percol"] = False; b["col"] = "#121216"; b["percol"] = False
     for c in comps:
         xs = [q[0] for q in c["pts"]]
         if max(xs) < -0.01: continue                       # mirrored copy of a one-sided part - built via mirror
@@ -75,23 +91,23 @@ def autotrace(orig, name, coll_name, offset_x, overrides=None):
             for sg in ([1, -1] if one else [1]):
                 vmap = {}
                 fl = []
-                for poly in c["polys"]:
+                for poly, pc in zip(c["polys"], c.get("pcols") or [c["col"]]*len(c["polys"])):
                     vs = []
                     for co in poly:
                         k = (round(sg*co[0], 4), round(co[1], 4), round(co[2], 4))
                         if k not in vmap: vmap[k] = p.bm.verts.new(k)
                         vs.append(vmap[k])
                     if sg == -1: vs.reverse()
-                    try: fl.append(p.bm.faces.new(vs))
+                    try:
+                        f = p.bm.faces.new(vs); p._tag([f], pc if c.get("percol", True) else c["col"])
                     except ValueError: pass
-                p._tag(fl, c["col"])
             continue
         p.hull(c["pts"], c["col"], mirror=one)
     M = orig.matrix_world.copy(); M.translation.x += offset_x
     ob = p.build(name, coll, M)
     return ob, comps
 
-def convex_ok(c, tol=0.06):
+def convex_ok(c, tol=0.025):   # 0.06 let jagged feather tips / ear tufts get smoothed into hulls (owl)
     """is a convex hull a faithful stand-in? sample the hull's face centres against the original piece's surface"""
     from mathutils.bvhtree import BVHTree
     vs = sorted({co for poly in c["polys"] for co in poly}); idx = {co: i for i, co in enumerate(vs)}

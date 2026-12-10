@@ -105,7 +105,7 @@ def uv_and_paint(ob, img_name, size=256, sat=1.0, painted=True):
     for o in bpy.context.selected_objects: o.select_set(False)
     ob.select_set(True); bpy.context.view_layer.objects.active = ob
     bpy.ops.object.mode_set(mode="EDIT"); bpy.ops.mesh.select_all(action="SELECT")
-    bpy.ops.uv.smart_project(angle_limit=math.radians(60), island_margin=0.02)
+    bpy.ops.uv.smart_project(angle_limit=math.radians(60), island_margin=0.04 if size >= 512 else 0.02)
     bpy.ops.object.mode_set(mode="OBJECT")
     saved = {o.name: o.hide_render for o in bpy.data.objects}
     for o in bpy.data.objects:
@@ -130,7 +130,7 @@ def uv_and_paint(ob, img_name, size=256, sat=1.0, painted=True):
     # light from above and the pet's front, in world space
     sun.rotation_euler = (math.radians(35), 0, math.radians(200))
     eng = sc.render.engine; sc.render.engine = "CYCLES"; sc.cycles.samples = 96
-    b = sc.render.bake; b.margin = 4; b.use_pass_direct = b.use_pass_indirect = True; b.use_pass_color = False
+    b = sc.render.bake; b.margin = max(4, size // 48); b.use_pass_direct = b.use_pass_indirect = True; b.use_pass_color = False
     base = bake("EMIT", True); light = bake("DIFFUSE", False)
     # float bakes come back LINEAR; the final image is sRGB. writing linear into it made everything rusty-dark
     to_srgb = lambda a: np.where(a <= 0.0031308, a * 12.92, 1.055 * np.power(np.clip(a, 0, None), 1 / 2.4) - 0.055)
@@ -144,7 +144,10 @@ def uv_and_paint(ob, img_name, size=256, sat=1.0, painted=True):
         P = np.pad(a, k, mode="edge")
         return sum(P[k+dy:k+dy+size, k+dx:k+dx+size] for dy in range(-k, k+1) for dx in range(-k, k+1)) / (2*k+1)**2
     Lb = blur(light[..., :3].mean(-1), 2)
-    if painted:
+    if painted == "flat":
+        # traced animals: their sampled tones already carry the lighting - don't light them twice
+        rgb = base[..., :3].copy()
+    elif painted:
         # painted look: deep occlusion + light-top/dark-bottom gradient on every part + warm lights / cool shadows + brush grain
         ao = np.clip((Lb - 0.15) / 0.85, 0, 1) ** 1.3
         # v2 after the camel went rusty: shallower occlusion, gentler cool shift - keep the pack's light, airy paint
@@ -166,6 +169,7 @@ def uv_and_paint(ob, img_name, size=256, sat=1.0, painted=True):
         v = rgb.max(-1, keepdims=True); rgb = v - (v - rgb) * sat
     rgb = np.clip(rgb, 0, 1)
     img = bpy.data.images.get(img_name) or bpy.data.images.new(img_name, size, size)
+    if tuple(img.size) != (size, size): img.scale(size, size)
     img.pixels[:] = np.concatenate([rgb, np.ones((size, size, 1))], -1).ravel()
     mat = bpy.data.materials.get(img_name + "_Mat") or bpy.data.materials.new(img_name + "_Mat"); mat.use_nodes = True
     nt = mat.node_tree; bs = nt.nodes.get("Principled BSDF")
@@ -173,6 +177,63 @@ def uv_and_paint(ob, img_name, size=256, sat=1.0, painted=True):
     nt.links.new(tn.outputs[0], bs.inputs["Base Color"]); bs.inputs["Roughness"].default_value = 0.8
     ob.data.materials.clear(); ob.data.materials.append(mat)
     return img
+
+def unify_flat_faces(ob, dot=0.999):
+    """triangulated sources: average colour over each flat face (coplanar connected tris) so no half-light / half-dark triangles"""
+    me = ob.data; at = me.attributes["partcol"]
+    bm = bmesh.new(); bm.from_mesh(me); bm.faces.ensure_lookup_table(); seen = set()
+    for f in bm.faces:
+        if f.index in seen: continue
+        grp = [f]; st = [f]; seen.add(f.index)
+        while st:
+            g = st.pop()
+            for e in g.edges:
+                for h in e.link_faces:
+                    if h.index not in seen and h.normal.dot(f.normal) > dot:
+                        seen.add(h.index); grp.append(h); st.append(h)
+        if len(grp) > 1:
+            area = sum(g.calc_area() for g in grp) or 1
+            col = [sum(at.data[g.index].color[i] * g.calc_area() for g in grp) / area for i in range(3)]
+            for g in grp: at.data[g.index].color = (*col, 1.0)
+    bm.free()
+
+def fix_stray_whites(ob, min_island=6, lum=0.78):   # 40 skipped the lion's small leg pieces (white outer sides)
+    """a face sampled from a texture gap comes out white; on big pieces (not eyes) give it the piece's dominant colour"""
+    me = ob.data; at = me.attributes["partcol"]
+    bm = bmesh.new(); bm.from_mesh(me); bm.faces.ensure_lookup_table(); seen = set(); n = 0
+    for f in bm.faces:
+        if f.index in seen: continue
+        isl = [f]; st = [f]; seen.add(f.index)
+        while st:
+            g = st.pop()
+            for e in g.edges:
+                for h in e.link_faces:
+                    if h.index not in seen: seen.add(h.index); isl.append(h); st.append(h)
+        if len({v for g in isl for v in g.verts}) < min_island: continue
+        cols = [tuple(round(c, 3) for c in at.data[g.index].color[:3]) for g in isl]
+        dom = max(set(cols), key=cols.count)
+        for g, c in zip(isl, cols):
+            if sum(c) / 3 > lum ** 2.2 and c != dom: at.data[g.index].color = (*dom, 1.0); n += 1
+    bm.free(); return n
+
+def quantize_palette(ob, k=6, iters=12):
+    """snap per-face colours to k clean tones. sampled colours carry the source's baked light; leaving them raw = blotchy"""
+    at = ob.data.attributes["partcol"]; n = len(at.data)
+    lin = np.array([at.data[i].color[:3] for i in range(n)])
+    srgb = np.where(lin <= 0.0031308, lin * 12.92, 1.055 * np.power(np.clip(lin, 0, None), 1 / 2.4) - 0.055)
+    uniq = np.unique(np.round(srgb, 3), axis=0); k = min(k, len(uniq))
+    cent = uniq[np.linspace(0, len(uniq) - 1, k).astype(int)].copy()
+    for _ in range(iters):
+        lab = np.argmin(((srgb[:, None, :] - cent[None]) ** 2).sum(-1), 1)
+        for j in range(k):
+            if (lab == j).any(): cent[j] = srgb[lab == j].mean(0)
+    lab = np.argmin(((srgb[:, None, :] - cent[None]) ** 2).sum(-1), 1)
+    out = cent[lab]
+    keep = (srgb.mean(1) > 0.75) | (srgb.mean(1) < 0.07)       # eyes / pupils / highlights keep their own colour
+    out[keep] = srgb[keep]
+    out_lin = np.where(out <= 0.04045, out / 12.92, ((out + 0.055) / 1.055) ** 2.4)
+    for i in range(n): at.data[i].color = (*out_lin[i], 1.0)
+    return ["#%02x%02x%02x" % tuple(int(c * 255) for c in cc) for cc in cent]
 
 def make_action(rig, name, length, keys):
     """keys: {(bone, 'rotation_euler'|'location', axis): [(frame, value), ...]}; every bone gets rest keys so nothing leaks"""
