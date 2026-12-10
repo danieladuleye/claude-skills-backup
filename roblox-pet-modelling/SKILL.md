@@ -85,3 +85,6 @@ Every walking pet gets knee/wrist/hock joints: petlib add_joint(mesh, rig, 'fleg
 
 ## Walks use IK + level paws (2026-12-10)
 Never FK-swing rigid legs + ground-lock the root (jittery, paws tilt/slide/sink). Do: add_joint per leg -> add_leg_ik (measures pole angles) -> add_level_paws (paw = own bone copying the unrotated ik target) -> ik_walk (planted stance, arcing swing, toe curl, small double bob). Check: lowest point = 0 every frame.
+
+## CORRECTION 2026-12-10: walks = fk_walk, NOT ik_walk
+Daniel rejected the IK walks as wobbly (knees flex under the body bob while planted). The look he approves (lion/camel/ostrich) is FK: leg swings stiff from the hip, straight while planted, lower joint folds only in the air. Use petlib fk_walk. Keep add_joint (narrow zone) + add_level_paws, and the ankle MUST sit straight under the knee (pack paws stick forward; ankle at the paw centre tilts the shin and the paw swings off sideways + sinks). Always check: lowest point = 0 every frame, and a side-on legs close-up strip.

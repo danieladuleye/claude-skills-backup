@@ -447,7 +447,8 @@ def add_level_paws(rig, meshes, legs):
     for o in bpy.context.selected_objects: o.select_set(False)
     bpy.context.view_layer.objects.active = rig; bpy.ops.object.mode_set(mode="EDIT"); eb = rig.data.edit_bones
     for up, (sh, kind) in legs.items():
-        a = ank[up]; s = eb[sh]; s.tail = a
+        s = eb[sh]; a = Vector((s.head.x, ank[up].y, s.head.z)); ank[up] = a   # ankle straight UNDER the knee, not at the paw centre (paws stick forward -> tilted shins, paws swing off + sink)
+        s.tail = a
         ik = eb["ik_" + up]; ik.head = a; ik.tail = a + Vector((0, 0.25, 0))
         p = eb.get("paw_" + up) or eb.new("paw_" + up); p.head = a; p.tail = a + Vector((0, 0.25, 0)); p.roll = 0          # same rest orientation as the ik target, so copying its rotation is exact
         p.parent = s; p.use_connect = False
@@ -458,3 +459,39 @@ def add_level_paws(rig, meshes, legs):
         c = pb.constraints.new("COPY_ROTATION"); c.target = rig; c.subtarget = "ik_" + up
         c.target_space = "WORLD"; c.owner_space = "WORLD"
 
+
+
+def fk_walk(rig, name, N, legs, phases, amp=15, fold=(45, 35), toe=15, stance=0.62, extra=None):
+    """THE method that looked right on the lion/camel/ostrich: each leg swings STIFF from the hip, straight while planted,
+    the lower joint folds only in the air. no IK (IK flexes knees under the body bob = wobble). paws stay level (paw bone
+    copies the static ik_ target). body height is computed smoothly from the most upright planted leg - no per-frame
+    ground-lock jitter. legs: {upper: (shin, 'front'|'hind', hip_to_ankle_length)}."""
+    for up, (sh, kind, Ln) in legs.items():
+        pb = rig.pose.bones[sh]
+        for c in pb.constraints:
+            if c.type == "IK": c.mute = True
+    AX = {pb.name: {a: max(((i, 1 if pb.bone.matrix_local.to_3x3().col[i][k] > 0 else -1, abs(pb.bone.matrix_local.to_3x3().col[i][k])) for i in range(3)), key=lambda q: q[2])[:2] for a, k in (("X", 0), ("Y", 1), ("Z", 2))} for pb in rig.pose.bones}
+    def R(K, b, A, pts):
+        i, s = AX[b][A]; K.setdefault((b, "rotation_euler", i), []).extend((f, s * math.radians(v)) for f, v in pts)
+    def L(K, b, A, pts):
+        i, s = AX[b][A]; K.setdefault((b, "location", i), []).extend((f, s * v) for f, v in pts)
+    K = {}
+    for f in range(N + 1):
+        t = f / N; planted = []
+        for up, (sh, kind, Ln) in legs.items():
+            u = (t - phases[up]) % 1
+            if u < stance:
+                th = amp * (1 - 2 * u / stance); fo = 0.0; roll = 0.0; planted.append((th, Ln))
+            else:
+                w = (u - stance) / (1 - stance); th = -amp * math.cos(math.pi * w); fo = math.sin(math.pi * w); roll = toe * fo
+            R(K, up, "X", [(f, th)])                                         # +X swings the paw forward
+            R(K, sh, "X", [(f, -(fold[0] if kind == "front" else fold[1]) * fo)])
+            R(K, "ik_" + up, "X", [(f, roll)])                              # paw curl in the air, flat when planted
+        # body sits on the most upright planted leg
+        drop = min(Ln * (1 - math.cos(math.radians(th))) for th, Ln in planted) if planted else 0.0
+        L(K, "root", "Y", [(f, -drop)])
+        if extra: extra(K, R, L, f, t)
+    a = make_action(rig, name, N, K)
+    for fc in fcurves_of(a):
+        for kp in fc.keyframe_points: kp.interpolation = "LINEAR"
+    return a
