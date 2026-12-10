@@ -107,6 +107,54 @@ def autotrace(orig, name, coll_name, offset_x, overrides=None):
     ob = p.build(name, coll, M)
     return ob, comps
 
+def transfer_colours(mine, orig, push=0.02):
+    """give every face of my rebuild the colour of the nearest face on the original (sampled from their texture).
+    both meshes are in the same pack frame. hand-picked palettes drift; this matches them exactly."""
+    from mathutils.bvhtree import BVHTree
+    ome = orig.data
+    tex = [n.image for s in orig.material_slots for n in s.material.node_tree.nodes if n.type == "TEX_IMAGE" and n.image and "diff" in n.image.name][0]
+    px = np.array(tex.pixels[:]).reshape(tex.size[1], tex.size[0], 4); uv = ome.uv_layers.active.data
+    ocol = []
+    for p in ome.polygons:
+        cu = sum(uv[l].uv.x for l in p.loop_indices) / p.loop_total; cv = sum(uv[l].uv.y for l in p.loop_indices) / p.loop_total
+        c = px[min(px.shape[0]-1, int(cv*px.shape[0])), min(px.shape[1]-1, int(cu*px.shape[1])), :3]
+        ocol.append([x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in c])     # store linear
+    # v2: match PIECE to PIECE first (each of my islands was traced from one original island), then face to face inside it.
+    # v1 matched faces globally and eyes grabbed the head colour behind them.
+    def islands(me):
+        bm = bmesh.new(); bm.from_mesh(me); bm.faces.ensure_lookup_table(); seen = set(); out = []
+        for f in bm.faces:
+            if f.index in seen: continue
+            isl = [f.index]; st = [f]; seen.add(f.index)
+            while st:
+                g = st.pop()
+                for v in g.verts:
+                    for h in v.link_faces:
+                        if h.index not in seen: seen.add(h.index); isl.append(h.index); st.append(h)
+            out.append(isl)
+        bm.free(); return out
+    from mathutils import Vector
+    oisl = islands(ome); trees = []
+    for isl in oisl:
+        vids = sorted({v for fi in isl for v in ome.polygons[fi].vertices}); vm = {v: i for i, v in enumerate(vids)}
+        trees.append((BVHTree.FromPolygons([ome.vertices[v].co[:] for v in vids], [[vm[v] for v in ome.polygons[fi].vertices] for fi in isl]), isl,
+                      [ome.vertices[v].co.copy() for v in vids]))
+    me = mine.data; at = me.attributes["partcol"]
+    for isl in islands(me):
+        vs = sorted({v for fi in isl for v in me.polygons[fi].vertices}); vm = {v: i for i, v in enumerate(vs)}
+        pts = [me.vertices[v].co for v in vs]
+        mytree = BVHTree.FromPolygons([p[:] for p in pts], [[vm[v] for v in me.polygons[fi].vertices] for fi in isl])
+        # two-way distance: an eye plate is close to the head's surface, but the head is NOT close to the eye plate
+        def score(t):
+            a = sum((t[0].find_nearest(p)[3] or 9) for p in pts) / len(pts)
+            b = sum((mytree.find_nearest(q)[3] or 9) for q in t[2]) / len(t[2])
+            return a + b
+        best = min(trees, key=score)
+        tree, oi = best[0], best[1]
+        for fi in isl:
+            p = me.polygons[fi]; hit = tree.find_nearest(p.center + p.normal * push)
+            if hit[2] is not None: at.data[fi].color = (*ocol[oi[hit[2]]], 1.0)
+
 def convex_ok(c, tol=0.025):   # 0.06 let jagged feather tips / ear tufts get smoothed into hulls (owl)
     """is a convex hull a faithful stand-in? sample the hull's face centres against the original piece's surface"""
     from mathutils.bvhtree import BVHTree

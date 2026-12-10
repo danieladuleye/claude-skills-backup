@@ -99,7 +99,40 @@ class Pet:
         ob = bpy.data.objects.new(name, me); coll.objects.link(ob); ob.matrix_world = matrix
         return ob
 
-def uv_and_paint(ob, img_name, size=256, sat=1.0, painted=True):
+def rim_mask(ob, size, width):
+    """per-pixel 0..1: how close a texel is to its face's border in UV space (1 = on the edge)"""
+    me = ob.data; uv = me.uv_layers.active.data; mask = np.zeros((size, size))
+    # only REAL edges get a rim: skip edges shared with a coplanar neighbour (triangle diagonals inside a flat face)
+    owners = {}
+    for p in me.polygons:
+        vs = list(p.vertices)
+        for i in range(len(vs)): owners.setdefault(frozenset((vs[i], vs[(i + 1) % len(vs)])), []).append(p.index)
+    def soft(p, i):
+        vs = list(p.vertices); k = frozenset((vs[i], vs[(i + 1) % len(vs)]))
+        return any(q != p.index and me.polygons[q].normal.dot(p.normal) > 0.999 for q in owners.get(k, []))
+    for p in me.polygons:
+        pts = np.array([[uv[l].uv.x * size, uv[l].uv.y * size] for l in p.loop_indices])
+        x0, y0 = np.floor(pts.min(0)).astype(int); x1, y1 = np.ceil(pts.max(0)).astype(int)
+        x0, y0 = max(x0, 0), max(y0, 0); x1, y1 = min(x1, size - 1), min(y1, size - 1)
+        if x1 < x0 or y1 < y0: continue
+        gx, gy = np.meshgrid(np.arange(x0, x1 + 1) + 0.5, np.arange(y0, y1 + 1) + 0.5)
+        P = np.stack([gx, gy], -1); inside = np.ones(gx.shape, bool); dmin = np.full(gx.shape, 1e9)
+        area = 0.0
+        for i in range(len(pts)):
+            a, b = pts[i], pts[(i + 1) % len(pts)]; area += a[0] * b[1] - b[0] * a[1]
+        sgn = 1 if area >= 0 else -1
+        for i in range(len(pts)):
+            a, b = pts[i], pts[(i + 1) % len(pts)]; e = b - a; L = max(np.hypot(*e), 1e-6)
+            cross = (e[0] * (P[..., 1] - a[1]) - e[1] * (P[..., 0] - a[0])) * sgn
+            inside &= cross >= -1e-6
+            if soft(p, i): continue
+            t = np.clip(((P[..., 0] - a[0]) * e[0] + (P[..., 1] - a[1]) * e[1]) / (L * L), 0, 1)
+            d = np.hypot(P[..., 0] - (a[0] + t * e[0]), P[..., 1] - (a[1] + t * e[1])); dmin = np.minimum(dmin, d)
+        r = np.where(inside, np.clip(1 - dmin / width, 0, 1), 0)
+        sub = mask[y0:y1 + 1, x0:x1 + 1]; np.maximum(sub, r, out=sub)
+    return mask
+
+def uv_and_paint(ob, img_name, size=256, sat=1.0, painted=True, rim=True):
     """smart UV, bake base + light in cycles, grade to the pack look"""
     sc = bpy.context.scene
     for o in bpy.context.selected_objects: o.select_set(False)
@@ -145,8 +178,9 @@ def uv_and_paint(ob, img_name, size=256, sat=1.0, painted=True):
         return sum(P[k+dy:k+dy+size, k+dx:k+dx+size] for dy in range(-k, k+1) for dx in range(-k, k+1)) / (2*k+1)**2
     Lb = blur(light[..., :3].mean(-1), 2)
     if painted == "flat":
-        # traced animals: their sampled tones already carry the lighting - don't light them twice
-        rgb = base[..., :3].copy()
+        # traced animals: their sampled tones already carry the lighting - don't light them twice,
+        # just a soft per-part gradient like their hand paint
+        rgb = base[..., :3] * (0.93 + 0.12 * np.clip(hl, 0, 1))[..., None]
     elif painted:
         # painted look: deep occlusion + light-top/dark-bottom gradient on every part + warm lights / cool shadows + brush grain
         ao = np.clip((Lb - 0.15) / 0.85, 0, 1) ** 1.3
@@ -168,6 +202,11 @@ def uv_and_paint(ob, img_name, size=256, sat=1.0, painted=True):
     if sat != 1.0:
         v = rgb.max(-1, keepdims=True); rgb = v - (v - rgb) * sat
     rgb = np.clip(rgb, 0, 1)
+    if rim:
+        # the pack's signature: a thin lighter rim painted along every face edge
+        rm = rim_mask(ob, size, max(1.8, size * 0.013))
+        warm = np.minimum(1, rgb * np.array([1.55, 1.42, 1.25]) + 0.05)      # their rims read warmer + brighter
+        rgb = rgb * (1 - 0.45 * rm[..., None]) + warm * (0.45 * rm[..., None])
     img = bpy.data.images.get(img_name) or bpy.data.images.new(img_name, size, size)
     if tuple(img.size) != (size, size): img.scale(size, size)
     img.pixels[:] = np.concatenate([rgb, np.ones((size, size, 1))], -1).ravel()
