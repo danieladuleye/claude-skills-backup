@@ -497,3 +497,44 @@ def fk_walk(rig, name, N, legs, phases, amp=15, fold=(45, 35), toe=15, stance=0.
     for fc in fcurves_of(a):
         for kp in fc.keyframe_points: kp.interpolation = "LINEAR"
     return a
+
+def build_quadruped(src, mesh_name, rig_name, bones, owner, cuts, legs=None):
+    """one call = the whole proven rig: bones from a dict {name: (head, tail, parent)}, rigid per-island weights via
+    owner(min, max) -> bone, then per-leg tight joints (cuts = {'fleg': y, 'bleg': y}), planar leg chains, level paws.
+    legs default = fleg/bleg L/R with fshin/bshin. returns rig."""
+    import bmesh
+    legs = legs or {"fleg_L": ("fshin_L", "front"), "fleg_R": ("fshin_R", "front"), "bleg_L": ("bshin_L", "hind"), "bleg_R": ("bshin_R", "hind")}
+    coll = src.users_collection[0]
+    me = bpy.data.objects.get(mesh_name)
+    if me is None: me = src.copy(); me.data = src.data.copy(); me.name = mesh_name; coll.objects.link(me)
+    o = bpy.data.objects.get(rig_name)
+    if o: bpy.data.objects.remove(o, do_unlink=True)
+    arm = bpy.data.armatures.new(rig_name); rig = bpy.data.objects.new(rig_name, arm); coll.objects.link(rig); rig.matrix_world = me.matrix_world.copy()
+    for x in bpy.context.selected_objects: x.select_set(False)
+    bpy.context.view_layer.objects.active = rig; bpy.ops.object.mode_set(mode="EDIT")
+    for n, (h, t, p) in bones.items(): b = arm.edit_bones.new(n); b.head = h; b.tail = t; b.roll = 0
+    for n, (h, t, p) in bones.items():
+        if p: arm.edit_bones[n].parent = arm.edit_bones[p]
+    bpy.ops.object.mode_set(mode="OBJECT")
+    for vg in list(me.vertex_groups): me.vertex_groups.remove(vg)
+    for m in list(me.modifiers): me.modifiers.remove(m)
+    G = {n: me.vertex_groups.new(name=n) for n in bones}
+    bm = bmesh.new(); bm.from_mesh(me.data); seen = set(); tally = {}
+    for v in bm.verts:
+        if v in seen: continue
+        I = [v]; st = [v]; seen.add(v)
+        while st:
+            g = st.pop()
+            for e in g.link_edges:
+                w = e.other_vert(g)
+                if w not in seen: seen.add(w); I.append(w); st.append(w)
+        mn = [min(x.co[i] for x in I) for i in range(3)]; mx = [max(x.co[i] for x in I) for i in range(3)]
+        b = owner(mn, mx); tally[b] = tally.get(b, 0) + 1; G[b].add([x.index for x in I], 1.0, "REPLACE")
+    bm.free(); md = me.modifiers.new("Armature", "ARMATURE"); md.object = rig; me.matrix_world = rig.matrix_world.copy()
+    for up, (sh, kind) in legs.items(): add_joint(me, rig, up, sh, cuts["fleg" if kind == "front" else "bleg"])
+    add_leg_ik(rig, legs); add_level_paws(rig, [me], legs)
+    rig["tally"] = str(tally); return rig
+
+def leg_lengths(rig, phases):
+    b = rig.data.bones
+    return {up: (up.replace("leg", "shin"), "front" if up[0] == "f" else "hind", (b[up].head_local - b[up.replace("leg", "shin")].tail_local).length) for up in phases}
