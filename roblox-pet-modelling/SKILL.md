@@ -79,3 +79,6 @@ Traces are for LEARNING the pack's construction. Anything we keep or ship must n
 
 ## Alternate pack and custom animals (Daniel, 2026-12-10)
 Interleave: after a pack animal, do one NOT in the pack (own design built on the closest pack animal's construction + real reference study), then a pack one, and so on. Don't neglect this; he won't keep reminding. Design changes must be real geometry changes (new parts, re-cut shapes, bent/segmented forms), never just a rotated or scaled existing piece - that reads as a bug, not a design.
+
+## Legs need joints
+Every walking pet gets knee/wrist/hock joints: petlib add_joint(mesh, rig, 'fleg_L', 'fshin_L', cut_y) per leg per mesh, then fold the lower bone during swing (paw back), straight in stance. One-piece rigid legs read stiff (Daniel, 2026-12-10).

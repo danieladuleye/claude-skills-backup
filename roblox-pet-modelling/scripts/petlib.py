@@ -313,3 +313,34 @@ def measure(orig, mine, n=4000):
     to, vo = tree(orig); tm, vm = tree(mine)
     d1 = [tm.find_nearest(p)[3] for p in vo]; d2 = [to.find_nearest(p)[3] for p in vm]
     return {"orig_to_mine_mean": round(sum(d1)/len(d1), 4), "orig_to_mine_max": round(max(d1), 3), "mine_to_orig_max": round(max(d2), 3)}
+
+
+def add_joint(ob, rig, parent_bone, child_bone, cut_y, blend=0.5):
+    """split a one-piece limb at cut_y (local up axis) into an upper + lower bone. the cut ring gets shared weight so it bends
+    like a joint instead of hinging two boxes. the parent bone is shortened to the joint. call on every mesh that uses this rig."""
+    import bmesh
+    from mathutils import Vector
+    gp = ob.vertex_groups[parent_bone]
+    gc = ob.vertex_groups.get(child_bone) or ob.vertex_groups.new(name=child_bone)
+    bm = bmesh.new(); bm.from_mesh(ob.data); dl = bm.verts.layers.deform.verify()
+    limb = [v for v in bm.verts if gp.index in v[dl] and v[dl][gp.index] > 0.5]
+    faces = list({f for v in limb for f in v.link_faces}); edges = list({e for f in faces for e in f.edges})
+    res = bmesh.ops.bisect_plane(bm, geom=faces + edges + limb, plane_co=(0, cut_y, 0), plane_no=(0, 1, 0))
+    ring = [g for g in res["geom_cut"] if isinstance(g, bmesh.types.BMVert)]
+    limb = [v for v in bm.verts if gp.index in v[dl] and v[dl][gp.index] > 0.4] + ring
+    for v in set(limb):
+        if v in ring: v[dl][gp.index] = 1 - blend; v[dl][gc.index] = blend
+        elif v.co.y < cut_y: v[dl][gc.index] = 1.0; del v[dl][gp.index]
+        else: v[dl][gp.index] = 1.0
+    xs = [v.co.x for v in ring] or [0]; zs = [v.co.z for v in ring] or [0]
+    knee = Vector((sum(xs) / len(xs), cut_y, sum(zs) / len(zs)))
+    low = min((v.co for v in limb), key=lambda c: c.y)
+    bm.to_mesh(ob.data); bm.free(); ob.data.update()
+    if child_bone not in rig.data.bones:
+        for o in bpy.context.selected_objects: o.select_set(False)
+        bpy.context.view_layer.objects.active = rig; bpy.ops.object.mode_set(mode="EDIT")
+        eb = rig.data.edit_bones; p = eb[parent_bone]
+        c = eb.new(child_bone); c.head = knee; c.tail = Vector((knee.x, low.y, knee.z)); c.roll = 0
+        p.tail = knee; c.parent = p; c.use_connect = False
+        bpy.ops.object.mode_set(mode="OBJECT")
+    return knee
