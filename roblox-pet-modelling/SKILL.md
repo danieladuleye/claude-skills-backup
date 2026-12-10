@@ -76,3 +76,6 @@ Float bakes are linear and must be converted to sRGB, otherwise everything turns
 
 ## Make every pet our own (Daniel, 2026-12-10)
 Traces are for LEARNING the pack's construction. Anything we keep or ship must not be a 1:1 copy of the pack creator's work (legal risk). After the faithful trace + study, make an "own" version per animal: change proportions (head/body/leg ratios), re-cut the silhouette, redesign signature details (ears, horns, tails, markings, eye shape), use our own palette and our own painted texture (no projected/copied pixels from their texture). Keep the pack STYLE, change the DESIGN. The traced copies stay as study reference only, never exported.
+
+## Alternate pack and custom animals (Daniel, 2026-12-10)
+Interleave: after a pack animal, do one NOT in the pack (own design built on the closest pack animal's construction + real reference study), then a pack one, and so on. Don't neglect this; he won't keep reminding. Design changes must be real geometry changes (new parts, re-cut shapes, bent/segmented forms), never just a rotated or scaled existing piece - that reads as a bug, not a design.
