@@ -28,18 +28,20 @@ p.prism_x([(-0.6,1.05),(0.97,1.12),(1.04,1.5),(0.5,2.06),(-0.65,2.0)], -1.16, 1.
 # neck + hump as ONE mass that sinks into the body and the skull (v4's separate hump floated)
 p.hull(sym([(0.95,0.95,-1.3),(0.95,-0.75,-1.6),(0.62,1.3,-1.35),(0.82,1.12,-1.45),(0.6,1.05,-2.05),(0.86,0.82,-2.3),(0.88,-0.92,-2.3)]), BODY)
 # skull + muzzle share the same side width where they meet and overlap, so there's no seam line by the eye
-p.hull(sym([(0.72,0.75,-2.15),(0.87,0.6,-2.15),(0.88,-0.95,-2.18),(0.68,0.47,-3.0),(0.87,0.34,-3.0),(0.62,0.38,-3.65),(0.83,0.24,-3.65),
-            (0.6,0.18,-4.28),(0.78,0.06,-4.32),(0.78,-0.86,-4.33),(0.86,-0.95,-3.3)]), BODY)   # one head mass: no skull/muzzle seam by the eye
-# upper lip: the muzzle's bottom front overhangs the jaw a little (overbite), squared like a white rhino's lip
-p.hull(sym([(0.74,-0.82,-4.36),(0.72,-0.98,-4.34),(0.8,-0.86,-3.9),(0.8,-0.98,-3.85)]), BODY)
-# mouth: dark interior recessed between lip and jaw - visible as a line at the front and along the sides
-p.hull(sym([(0.7,-0.98,-4.3),(0.7,-1.06,-4.28),(0.76,-0.98,-3.3),(0.76,-1.06,-3.3)]), MOUTH)
-# lower jaw: follows the head's silhouette, deep at the cheek, tapering and chamfered to a square chin
-p.hull(sym([(0.84,-1.02,-2.9),(0.82,-1.28,-3.0),(0.7,-1.36,-3.6),(0.68,-1.06,-4.22),(0.6,-1.3,-4.18),(0.5,-1.38,-3.95)]), BODY)
-# nostrils: thin low slits on the front face
-p.box((0.34,0.56), (-0.66,-0.6), (-4.35,-4.31), DARK, mirror=True)# horns: the big one at the front top of the muzzle in two segments, the second on the forehead
-p.hull(sym([(0.34,0.1,-3.75),(0.34,0.05,-4.25),(0.18,0.85,-3.88),(0.18,0.82,-4.18)]), HORN)
-p.hull(sym([(0.18,0.85,-3.88),(0.18,0.82,-4.18),(0.03,1.62,-3.8),(0.03,1.57,-3.9)]), HORN)
+# v6 head + mouth teardown: v5's jaw was a drawer bolted UNDER a flat-bottomed head (narrower, set back, red stripe between).
+# now: ONE head mass whose lower edge IS the mouth line (running back and down into the cheek); the jaw is the wedge
+# below that line, exactly as wide as the head and flush with the muzzle front; the mouth is a thin recessed dark gap.
+p.hull(sym([(0.72,0.75,-2.15),(0.87,0.6,-2.15),(0.88,-1.0,-2.18),(0.87,-1.25,-2.6),(0.68,0.47,-3.0),(0.87,0.34,-3.0),
+            (0.62,0.38,-3.65),(0.83,0.24,-3.65),(0.56,-0.02,-4.26),(0.74,-0.14,-4.33),(0.78,-0.95,-4.33),(0.7,-0.97,-4.34),
+            (0.86,-1.3,-3.35)]), BODY)
+p.hull(sym([(0.8,-0.97,-4.3),(0.8,-1.06,-4.3),(0.835,-1.28,-3.45),(0.835,-1.34,-3.45)]), MOUTH)    # recessed gap
+p.hull(sym([(0.78,-1.04,-4.33),(0.7,-1.04,-4.34),(0.74,-1.36,-4.27),(0.62,-1.42,-4.12),
+            (0.83,-1.33,-3.42),(0.8,-1.42,-3.62)]), BODY)                                           # lower jaw, flush sides
+# nostrils: commas on the SIDES of the muzzle tip, like a real rhino (on the front face they read as a 2nd pair of eyes)
+p.hull([(0.776,-0.22,-4.22),(0.776,-0.3,-4.04),(0.776,-0.46,-4.1),(0.776,-0.4,-4.26),
+        (0.8,-0.22,-4.22),(0.8,-0.3,-4.04),(0.8,-0.46,-4.1),(0.8,-0.4,-4.26)], "#4a5160", mirror=True)# horns: the big one at the front top of the muzzle in two segments, the second on the forehead
+p.hull(sym([(0.34,0.12,-3.72),(0.34,-0.08,-4.22),(0.18,0.74,-3.86),(0.18,0.7,-4.14)]), HORN)
+p.hull(sym([(0.18,0.74,-3.86),(0.18,0.7,-4.14),(0.03,1.5,-3.78),(0.03,1.45,-3.88)]), HORN)
 p.hull(sym([(0.24,0.4,-3.05),(0.24,0.38,-3.45),(0.05,0.92,-3.18),(0.05,0.9,-3.3)]), HORNB)
 # eyes: pack construction - white plate flush on the flat side, pupil inset with an even border, no glint.
 # placed like a real rhino: behind the second horn, mid-height
