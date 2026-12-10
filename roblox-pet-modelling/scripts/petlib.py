@@ -328,10 +328,19 @@ def add_joint(ob, rig, parent_bone, child_bone, cut_y, blend=0.5):
     res = bmesh.ops.bisect_plane(bm, geom=faces + edges + limb, plane_co=(0, cut_y, 0), plane_no=(0, 1, 0))
     ring = [g for g in res["geom_cut"] if isinstance(g, bmesh.types.BMVert)]
     limb = [v for v in bm.verts if gp.index in v[dl] and v[dl][gp.index] > 0.4] + ring
+    # narrow joint zone: two more cuts at +-zone so the blocks stay rigid and only a thin band bends
+    # (one 0.5 ring on an end-verts-only block shears the whole block = "wobbly paper legs")
+    zone = 0.07
+    for py in (cut_y + zone, cut_y - zone):
+        faces = list({f for v in limb for f in v.link_faces}); edges = list({e for f in faces for e in f.edges})
+        bmesh.ops.bisect_plane(bm, geom=faces + edges + list(set(limb)), plane_co=(0, py, 0), plane_no=(0, 1, 0))
+        limb = list({v for f in faces for v in f.verts} | {v for v in bm.verts if gp.index in v[dl]})
     for v in set(limb):
-        if v in ring: v[dl][gp.index] = 1 - blend; v[dl][gc.index] = blend
-        elif v.co.y < cut_y: v[dl][gc.index] = 1.0; del v[dl][gp.index]
-        else: v[dl][gp.index] = 1.0
+        y = v.co.y; a = 1.0 if y >= cut_y + zone - 1e-4 else (0.0 if y <= cut_y - zone + 1e-4 else 0.5 + 0.5 * (y - cut_y) / zone)
+        if gp.index in v[dl]: del v[dl][gp.index]
+        if gc.index in v[dl]: del v[dl][gc.index]
+        if a > 0: v[dl][gp.index] = a
+        if a < 1: v[dl][gc.index] = 1 - a
     xs = [v.co.x for v in ring] or [0]; zs = [v.co.z for v in ring] or [0]
     knee = Vector((sum(xs) / len(xs), cut_y, sum(zs) / len(zs)))
     low = min((v.co for v in limb), key=lambda c: c.y)

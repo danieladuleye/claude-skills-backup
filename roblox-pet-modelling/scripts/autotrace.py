@@ -46,7 +46,7 @@ def components(orig):
         pcols = []   # per-face colour: their texture paints several tones inside one piece (nostrils, muzzle, brows)
         for f in fs:
             uvs = [l[uvl].uv for l in f.loops]; cu = sum(u.x for u in uvs) / len(uvs); cv = sum(u.y for u in uvs) / len(uvs)
-            cc = px[min(px.shape[0]-1, int(cv*px.shape[0])), min(px.shape[1]-1, int(cu*px.shape[1])), :3]
+            cc = px[int((cv % 1.0)*px.shape[0]) % px.shape[0], int((cu % 1.0)*px.shape[1]) % px.shape[1], :3]
             pcols.append("#%02x%02x%02x" % tuple(int(x*255) for x in cc))
         out.append({"pts": pts, "polys": polys, "pcols": pcols, "col": "#%02x%02x%02x" % tuple(int(c*255) for c in m), "thin": thin, "loop": loop,
                     "t0": min(q[thin] for q in pts), "t1": max(q[thin] for q in pts)})
@@ -117,7 +117,7 @@ def transfer_colours(mine, orig, push=0.02):
     ocol = []
     for p in ome.polygons:
         cu = sum(uv[l].uv.x for l in p.loop_indices) / p.loop_total; cv = sum(uv[l].uv.y for l in p.loop_indices) / p.loop_total
-        c = px[min(px.shape[0]-1, int(cv*px.shape[0])), min(px.shape[1]-1, int(cu*px.shape[1])), :3]
+        c = px[int((cv % 1.0)*px.shape[0]) % px.shape[0], int((cu % 1.0)*px.shape[1]) % px.shape[1], :3]
         ocol.append([x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in c])     # store linear
     # v2: match PIECE to PIECE first (each of my islands was traced from one original island), then face to face inside it.
     # v1 matched faces globally and eyes grabbed the head colour behind them.
@@ -181,8 +181,36 @@ def project_texture(mine, orig, img_name, S=512, rim=True):
     TP = np.array(tex.pixels[:]).reshape(tex.size[1], tex.size[0], 4)
     om = orig.data; om.calc_loop_triangles(); ouv = om.uv_layers.active.data
     ot = [(t.vertices[:], t.loops[:]) for t in om.loop_triangles]
-    tree = BVHTree.FromPolygons([v.co[:] for v in om.vertices], [t[0] for t in ot])
+    # piece-to-piece: each of my islands only samples the original island it was traced from (layered eye plates,
+    # ears behind heads etc. otherwise steal each other's pixels)
+    def isl_of(mesh_tris_vs):
+        par = {}
+        def find(a):
+            while par.setdefault(a, a) != a: a = par[a]
+            return a
+        for vs in mesh_tris_vs:
+            for b in vs[1:]: par[find(b)] = find(vs[0])
+        return find
+    # pack meshes are unwelded (every face owns its verts): group by POSITION, not index
+    key = [tuple(round(c, 3) for c in v.co) for v in om.vertices]
+    ofind = isl_of([[key[v] for v in t[0]] for t in ot]); groups = {}
+    for i, t in enumerate(ot): groups.setdefault(ofind(key[t[0][0]]), []).append(i)
+    otrees = []
+    for k, idx in groups.items():
+        vids = sorted({v for i in idx for v in ot[i][0]}); vm = {v: j for j, v in enumerate(vids)}
+        otrees.append((BVHTree.FromPolygons([om.vertices[v].co[:] for v in vids], [[vm[v] for v in ot[i][0]] for i in idx]), idx, [om.vertices[v].co.copy() for v in vids]))
     me = mine.data; me.calc_loop_triangles(); uv = me.uv_layers.active.data
+    mfind = isl_of([t.vertices[:] for t in me.loop_triangles]); mgroups = {}
+    for t in me.loop_triangles: mgroups.setdefault(mfind(t.vertices[0]), []).append(t)
+    pick = {}
+    for k, tris in mgroups.items():
+        vids = sorted({v for t in tris for v in t.vertices}); vm = {v: j for j, v in enumerate(vids)}; pts = [me.vertices[v].co for v in vids]
+        mt = BVHTree.FromPolygons([p[:] for p in pts], [[vm[v] for v in t.vertices] for t in tris])
+        def score(T):
+            a = sum((T[0].find_nearest(p)[3] or 9) for p in pts) / len(pts)
+            b = sum((mt.find_nearest(q)[3] or 9) for q in T[2]) / len(T[2]); return a + b
+        best = min(otrees, key=score)
+        for t in tris: pick[t.index] = best
     out = np.zeros((S, S, 3)); have = np.zeros((S, S), bool)
     for t in me.loop_triangles:
         U = [Vector((uv[l].uv.x * S, uv[l].uv.y * S, 0)) for l in t.loops]; P = [me.vertices[v].co for v in t.vertices]
@@ -195,11 +223,11 @@ def project_texture(mine, orig, img_name, S=512, rim=True):
                 a = (U[1] - q).cross(U[2] - q).z / d; b = (U[2] - q).cross(U[0] - q).z / d
                 if min(a, b, 1 - a - b) < -0.02: continue
                 p = barycentric_transform(q, U[0], U[1], U[2], P[0], P[1], P[2])
-                hit = tree.find_nearest(p + n * 0.01)
+                T = pick[t.index]; hit = T[0].find_nearest(p + n * 0.01)
                 if hit[2] is None: continue
-                vi, li = ot[hit[2]]; o = [om.vertices[v].co for v in vi]; ou = [Vector((ouv[l].uv.x, ouv[l].uv.y, 0)) for l in li]
+                vi, li = ot[T[1][hit[2]]]; o = [om.vertices[v].co for v in vi]; ou = [Vector((ouv[l].uv.x, ouv[l].uv.y, 0)) for l in li]
                 w = barycentric_transform(hit[0], o[0], o[1], o[2], ou[0], ou[1], ou[2])
-                out[y, x] = TP[min(TP.shape[0]-1, max(0, int(w.y * TP.shape[0]))), min(TP.shape[1]-1, max(0, int(w.x * TP.shape[1]))), :3]; have[y, x] = True
+                out[y, x] = TP[int((w.y % 1.0) * TP.shape[0]) % TP.shape[0], int((w.x % 1.0) * TP.shape[1]) % TP.shape[1], :3]   # pack UVs WRAP past 0..1; have[y, x] = True
     for _ in range(6):                                     # grow into the gutters
         m = ~have
         if not m.any(): break
