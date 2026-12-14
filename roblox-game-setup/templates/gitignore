@@ -1,0 +1,25 @@
+# Studio place files and lock files
+/*.rbxl
+/*.rbxlx
+/*.rbxlx.lock
+/*.rbxl.lock
+
+# Wally output and generated files
+Packages/
+ServerPackages/
+sourcemap.json
+wally.lock
+
+# Obsidian personal state and local caches
+/Docs/.obsidian/workspace*.json
+/Docs/.obsidian/cache/
+/Docs/.obsidian/plugins/
+/Docs/.trash/
+
+# Local art sources and exports; keep scripts and notes
+/ArtSource/**/*.blend
+/ArtSource/**/*.blend1
+/ArtSource/**/*.fbx
+/ArtSource/**/*.glb
+/ArtSource/**/__pycache__/
+/Scripts/__pycache__/

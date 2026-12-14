@@ -1,0 +1,38 @@
+{
+  "name": "{{GAME_NAME}}",
+  "servePort": {{ROJO_PORT}},
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "Shared": { "$path": "Src/Shared" },
+      "Assets": {
+        "$className": "Folder",
+        "$properties": { "IconTint": { "Color3": [0.5, 0, 1] } },
+        "$ignoreUnknownInstances": true
+      },
+      "Packages": {
+        "$path": "Packages",
+        "$properties": { "IconTint": { "Color3": [0, 1, 1] } }
+      }
+    },
+    "ServerScriptService": {
+      "Server": { "$path": "Src/Server/Server.server.luau" },
+      "Services": { "$path": "Src/Server/Services" },
+      "ServerPackages": {
+        "$path": "ServerPackages",
+        "$properties": { "IconTint": { "Color3": [0, 1, 1] } }
+      }
+    },
+    "StarterPlayer": {
+      "StarterPlayerScripts": {
+        "Client": { "$path": "Src/Client" }
+      }
+    },
+    "Workspace": {
+      "$properties": { "FilteringEnabled": true }
+    },
+    "SoundService": {
+      "$properties": { "RespectFilteringEnabled": true }
+    }
+  }
+}

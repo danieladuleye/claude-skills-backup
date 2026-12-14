@@ -1,0 +1,20 @@
+[package]
+name = "{{WALLY_SCOPE}}/{{GAME_SLUG}}"
+version = "0.1.0"
+registry = "https://github.com/UpliftGames/wally-index"
+realm = "shared"
+
+[place]
+shared-packages = "game.ReplicatedStorage.Packages"
+server-packages = "game.ServerScriptService.ServerPackages"
+
+# Check wally.run for current versions before installing (see references/packages.md).
+[dependencies]
+ModuleLoader = "crusherfire/module-loader@3.0.4"
+Signal = "sleitnick/signal@2.0.3"
+Scythe = "synttx/scythe@1.2.2"
+Promise = "evaera/promise@4.0.0"
+Sift = "csqrl/sift@0.0.11"
+Networker = "leifstout/networker@0.3.1"
+
+[server-dependencies]

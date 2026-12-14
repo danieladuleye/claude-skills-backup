@@ -1,0 +1,4 @@
+interface:
+  display_name: "Walroo Freakify"
+  short_description: "Give characters grotesque cartoon reaction faces"
+  default_prompt: "Use $walroo-freakify to edit the faces in this thumbnail."
