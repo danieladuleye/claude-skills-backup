@@ -440,7 +440,10 @@ def add_level_paws(rig, meshes, legs):
                         w = e.other_vert(g)
                         if w not in seen: seen.add(w); I.append(w); st.append(w)
                 comps.append(I)
-            paw = min(comps, key=lambda I: min(x.co.y for x in I))
+            # every separate piece touching the ground is paw (split toes are their own islands; taking only the
+            # lowest one left the toes on the shin and they swung off the palm - platypus v3, 2026-12-15)
+            low = min(min(x.co.y for x in I) for I in comps)
+            paw = [v for I in comps if min(x.co.y for x in I) <= low + 0.03 for v in I]
             for v in paw: del v[dl][gs.index]; v[dl][gp.index] = 1.0
             top = max(v.co.y for v in paw); ank[up] = Vector((sum(v.co.x for v in paw) / len(paw), top, sum(v.co.z for v in paw) / len(paw)))
             ank[up + "_low"] = min(v.co.y for v in paw)

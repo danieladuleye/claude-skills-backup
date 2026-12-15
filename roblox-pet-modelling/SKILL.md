@@ -35,6 +35,13 @@ object's matrix, and offset X. Ground = lowest vertex.
   - mouths are real jaw gaps; colour splits are knife cuts; panels are insets
   - zig-zag hair tufts in a second tone (llama); split toes
 - Copy the reference's piece constructions (beak, feet, eyes) rather than designing details yourself.
+- **Choose the closest pack animal by BUILD, not by family.** Examples: a fennec goes on the slim CAT, not the chunky wolf; a platypus goes on the low splay-legged TURTLE.
+  Measure its parts with `parts_dump.py` (welded components, bbox, points, sampled colour) and start from those numbers.
+- **Write the design file first**, then build (examples: `walk_fix/FENNEC_DESIGN.md`, `PLATYPUS_DESIGN.md`, `examples/PIG_DESIGN.md`).
+- **Paint like the pack: flat per face.** Their textures give each face one tone (tops lighter, undersides darker) plus a thin light rim.
+  Write a per-face normal tone into `partcol` (`pack_tone`, in `walk_fix/fennec_v4_build.py`), then call `uv_and_paint(painted="flat", rim=True)`.
+  The AO "painted" mode smudges overlapping blocks into blotches.
+- Split toes are their own islands. `add_level_paws` now takes every piece that touches the ground as the paw; before, the toes stayed on the shin and swung off.
 
 ## Texture
 `uv_and_paint(ob, name)`, painted mode:
